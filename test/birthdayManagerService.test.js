@@ -442,3 +442,87 @@ test("Send Now previews and reposts a birthday already announced, once per confi
   assert.equal(birthdayStore.getBirthdayProfile(guildId, memberId).role_remove_at, originalRoleExpiry);
   assert.equal(birthdayStore.listBirthdayHistory(guildId, "2000-01-01", "2100-01-01").length, 1);
 });
+
+test("saved birthday removal includes former members, requires confirmation, and updates calendars", async () => {
+  const guildId = `birthday-removal-${Date.now()}`;
+  birthdayStore.upsertBirthdayProfile({ guildId, userId: "departed-emmy", birthdayMmdd: "12-10", birthdayName: "Emi", biases: ["Han"] });
+  birthdayStore.setBirthdayCustomization(guildId, "departed-emmy", { customMessage: "Birthday note", customImageUrl: "https://example.com/image.png" });
+  const profile = birthdayStore.getBirthdayProfile(guildId, "departed-emmy");
+  birthdayStore.markBirthdayAnnounced(profile.id, 2026, "2026-12-11T00:00:00.000Z");
+  const { youtifulBirthdayEvents } = require("../src/services/eventSchedulerService");
+  assert.equal(youtifulBirthdayEvents(guildId, "2026-12").length, 1);
+  const members = fakeInteraction("birthdaymembers", guildId);
+  await handleEventSchedulerInteraction(members);
+  assert.ok(members.responses[0].payload.components.flatMap((row) => row.components).some((button) => button.data.label === "Remove Birthday"));
+  const open = fakeInteraction("birthdayremove", guildId);
+  await handleEventSchedulerInteraction(open);
+  const selector = open.responses[0].payload.components[0].components[0].toJSON();
+  assert.equal(selector.type, 3);
+  assert.match(selector.options[0].label, /Emi/);
+  assert.equal(selector.options[0].value, String(profile.id));
+  const selected = fakeInteraction("birthdayremoveselect", guildId, true, {}, { kind: "string", values: [String(profile.id)] });
+  await handleEventSchedulerInteraction(selected);
+  assert.match(selected.responses[0].payload.content, /Remove the saved birthday/);
+  assert.equal(birthdayStore.listBirthdayProfiles(guildId).length, 1);
+  const confirmId = selected.responses[0].payload.components[0].components[0].data.custom_id;
+  const unauthorized = fakeInteraction("birthdayremoveconfirm", guildId, false, {}, { customId: confirmId });
+  await handleEventSchedulerInteraction(unauthorized);
+  assert.equal(birthdayStore.listBirthdayProfiles(guildId).length, 1);
+  const wrongGuild = fakeInteraction("birthdayremoveconfirm", `${guildId}-other`, true, {}, { customId: confirmId });
+  await handleEventSchedulerInteraction(wrongGuild);
+  assert.equal(birthdayStore.listBirthdayProfiles(guildId).length, 1);
+  const confirm = fakeInteraction("birthdayremoveconfirm", guildId, true, {}, { customId: confirmId });
+  await handleEventSchedulerInteraction(confirm);
+  assert.match(confirm.responses[0].payload.content, /Birthday removed/);
+  const removed = birthdayStore.getBirthdayProfile(guildId, "departed-emmy");
+  assert.equal(removed.celebration_enabled, 0);
+  assert.equal(removed.birthday_mmdd, null);
+  assert.equal(removed.custom_message, null);
+  assert.deepEqual(JSON.parse(removed.biases_json), ["Han"]);
+  assert.ok(new Date(removed.role_remove_at) <= new Date());
+  assert.equal(birthdayStore.listBirthdayProfiles(guildId).length, 0);
+  assert.equal(youtifulBirthdayEvents(guildId, "2026-12").length, 0);
+  assert.equal(birthdayStore.listBirthdayHistory(guildId, "2000-01-01", "2100-01-01").length, 1);
+  const retry = fakeInteraction("birthdayremoveconfirm", guildId, true, {}, { customId: confirmId });
+  await handleEventSchedulerInteraction(retry);
+  assert.match(retry.responses[0].payload.content, /already been removed/);
+  const empty = fakeInteraction("birthdayremove", guildId);
+  await handleEventSchedulerInteraction(empty);
+  assert.match(empty.responses[0].payload.content, /no saved member birthdays/);
+});
+
+test("birthday removal paginates saved records and excludes non-member celebrations", async () => {
+  const guildId = `birthday-removal-pages-${Date.now()}`;
+  for (let i = 0; i < 26; i += 1) birthdayStore.upsertBirthdayProfile({ guildId, userId: `member-${i}`, birthdayMmdd: "12-10", birthdayName: `STAY ${i}`, bias: "Han" });
+  const nonMemberId = birthdayStore.upsertNonDiscordBirthdayProfile({ guildId, birthdayName: "Stray Kids birthday", birthdayMmdd: "12-10", timezone: "Asia/Seoul" });
+  const open = fakeInteraction("birthdayremove", guildId);
+  await handleEventSchedulerInteraction(open);
+  assert.equal(open.responses[0].payload.components[0].components[0].toJSON().options.length, 25);
+  assertComponentLimits(open.responses[0].payload.components);
+  const next = fakeInteraction("birthdayremove", guildId, true, {}, { customId: "harmony-manager:community:birthdayremove:1" });
+  await handleEventSchedulerInteraction(next);
+  assert.equal(next.responses[0].payload.components[0].components[0].toJSON().options.length, 1);
+  assert.equal(birthdayStore.removeMemberBirthday(guildId, nonMemberId), false);
+  assert.equal(birthdayStore.listNonDiscordBirthdayProfiles(guildId).length, 1);
+});
+
+test("removing a birthday cancels a send waiting on Discord member lookup", async () => {
+  const guildId = `birthday-removal-send-${Date.now()}`;
+  const memberId = "removed-during-send";
+  birthdayStore.saveBirthdaySettings({ guildId, channelId: "birthday-channel", roleId: null, timezone: "UTC", announcementHour: 9, weeklyDay: 0 });
+  birthdayStore.upsertBirthdayProfile({ guildId, userId: memberId, birthdayMmdd: "12-10", birthdayName: "Emi", bias: "Han" });
+  const profile = birthdayStore.getBirthdayProfile(guildId, memberId);
+  let sends = 0;
+  const channel = { isTextBased: () => true, send: async () => { sends += 1; } };
+  const guild = {
+    id: guildId,
+    channels: { cache: new Map([["birthday-channel", channel]]) },
+    members: { fetch: async () => {
+      birthdayStore.removeMemberBirthday(guildId, profile.id);
+      return { id: memberId, displayName: "Emi" };
+    } },
+  };
+  const { sendMemberBirthdayNow } = require("../src/services/birthdayService");
+  await assert.rejects(sendMemberBirthdayNow(guild, memberId, "birthday-channel"), /birthday was removed/);
+  assert.equal(sends, 0);
+});
