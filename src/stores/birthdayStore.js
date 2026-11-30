@@ -344,6 +344,19 @@ function listBirthdayProfiles(guildId) {
   `).all(guildId);
 }
 
+function removeMemberBirthday(guildId, profileId) {
+  const now = new Date().toISOString();
+  return getDb().prepare(`
+    UPDATE birthday_profiles SET celebration_enabled = 0,
+      birthday_mmdd = NULL, birthday_name = NULL, timezone = NULL,
+      custom_message = NULL, custom_image_url = NULL,
+      role_remove_at = CASE WHEN role_remove_at IS NOT NULL THEN ? ELSE NULL END,
+      updated_at = ?
+    WHERE guild_id = ? AND id = ? AND celebration_enabled = 1
+      AND (user_id IS NOT NULL OR welcome_pass_code IS NOT NULL)
+  `).run(now, now, guildId, profileId).changes > 0;
+}
+
 function setBirthdayCustomization(guildId, userId, {
   bias,
   biases,
@@ -451,6 +464,7 @@ module.exports = {
   deleteNonDiscordBirthdayProfile,
   getBirthdayProfile,
   listBirthdayProfiles,
+  removeMemberBirthday,
   setBirthdayCustomization,
   clearBirthdayCustomization,
   markBirthdayAnnounced,

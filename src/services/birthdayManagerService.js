@@ -211,6 +211,7 @@ function birthdayMemberComponents() {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("harmony-manager:community:birthdaybiasmanage").setLabel("Manage Member Bias").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("harmony-manager:community:birthdaysend").setLabel("Send Now").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId("harmony-manager:community:birthdayremove").setLabel("Remove Birthday").setStyle(ButtonStyle.Danger),
     ),
     ...birthdayBackRow(),
   ];
@@ -236,6 +237,36 @@ function memberBiasPrompt(mode, memberId, selected) {
       ...birthdayBackRow("birthdaymembers", "Back to Member Birthdays"),
     ],
     embeds: [],
+  };
+}
+
+function memberBirthdayRemovalPrompt(guildId, requestedPage = 0) {
+  const profiles = birthdayStore.listBirthdayProfiles(guildId)
+    .filter((profile) => profile.user_id || profile.welcome_pass_code);
+  const lastPage = Math.max(0, Math.ceil(profiles.length / 25) - 1);
+  const page = Number.isSafeInteger(requestedPage) ? Math.max(0, Math.min(requestedPage, lastPage)) : 0;
+  const rows = [];
+  if (profiles.length) rows.push(new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("harmony-manager:community:birthdayremoveselect")
+      .setPlaceholder("Choose a saved birthday to remove")
+      .addOptions(profiles.slice(page * 25, (page + 1) * 25).map((profile) => ({
+        label: `${profile.birthday_name || profile.discord_username || "Birthday STAY"} — ${formatMmdd(profile.birthday_mmdd)}`.slice(0, 100),
+        description: (profile.discord_username || (profile.user_id ? `Discord account ${profile.user_id}` : "Welcome Pass birthday")).slice(0, 100),
+        value: String(profile.id),
+      }))),
+  ));
+  if (lastPage) rows.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`harmony-manager:community:birthdayremove:${page - 1}`).setLabel("Previous").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+    new ButtonBuilder().setCustomId(`harmony-manager:community:birthdayremove:${page + 1}`).setLabel("Next").setStyle(ButtonStyle.Secondary).setDisabled(page === lastPage),
+  ));
+  return {
+    content: profiles.length
+      ? `Choose a saved birthday. This includes people who have left the server. Page ${page + 1} of ${lastPage + 1}.`
+      : "There are no saved member birthdays to remove.",
+    components: [...rows, ...birthdayBackRow("birthdaymembers", "Back to Member Birthdays")],
+    embeds: [],
+    allowedMentions: { parse: [] },
   };
 }
 
@@ -384,6 +415,37 @@ function memberPrompt(action, text, backAction = "birthdaymembers", backLabel = 
 async function handleBirthdayManagerInteraction(interaction, action) {
   if (!isBirthdayAdmin(interaction)) {
     await interaction.reply({ content: "Only server administrators can use Birthday Manager.", flags: 64 });
+    return true;
+  }
+  if (action === "birthdayremove" && interaction.isButton?.()) {
+    await interaction.update(memberBirthdayRemovalPrompt(interaction.guildId, Number(customParts(interaction)[3] || 0)));
+    return true;
+  }
+  if (action === "birthdayremoveselect" && interaction.isStringSelectMenu?.()) {
+    const profile = birthdayStore.listBirthdayProfiles(interaction.guildId)
+      .find((item) => String(item.id) === selectedMemberId(interaction) && (item.user_id || item.welcome_pass_code));
+    if (!profile) {
+      await interaction.update(memberBirthdayRemovalPrompt(interaction.guildId));
+      return true;
+    }
+    await interaction.update({
+      content: `Remove the saved birthday for **${profile.birthday_name || profile.discord_username || "Birthday STAY"}** (${formatMmdd(profile.birthday_mmdd)})? It will be removed from future calendar views, upcoming birthday lists, and scheduled celebrations.`,
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`harmony-manager:community:birthdayremoveconfirm:${profile.id}`).setLabel("Confirm Remove Birthday").setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId("harmony-manager:community:birthdayremove").setLabel("Cancel").setStyle(ButtonStyle.Secondary),
+      )],
+      embeds: [],
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+  if (action === "birthdayremoveconfirm" && interaction.isButton?.()) {
+    const removed = birthdayStore.removeMemberBirthday(interaction.guildId, customParts(interaction)[3]);
+    await interaction.update({
+      content: removed ? "Birthday removed. Reopen the calendar to see the updated schedule." : "That birthday has already been removed or is no longer available.",
+      components: birthdayBackRow("birthdaymembers", "Back to Member Birthdays"),
+      embeds: [],
+    });
     return true;
   }
   if (action === "birthdays" && interaction.isButton?.()) {
