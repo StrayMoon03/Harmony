@@ -509,22 +509,60 @@ async function fetchVerifiedFacebookAttachment(attachment, referer, cookie = "")
   throw new Error(`Facebook verified attachment download failed: ${failures.join(", ") || "no allowed CDN URL"}`);
 }
 
+const FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS_PREFIX =
+  "HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:";
+
+/**
+ * Extract the helper's redacted no-attachment summary from its stderr.
+ * The helper only emits ids, key names, typenames and counts; re-serialize
+ * the parsed JSON so nothing but valid, size-capped JSON reaches the logs.
+ *
+ * @param {unknown} stderr
+ * @returns {object|null}
+ */
+function parseFacebookNoAttachmentDiagnostics(stderr) {
+  const line = String(stderr || "")
+    .split(/\r?\n/)
+    .find((value) => value.startsWith(FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS_PREFIX));
+  if (!line) return null;
+  try {
+    const parsed = JSON.parse(line.slice(FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS_PREFIX.length));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const encoded = JSON.stringify(parsed);
+    return encoded.length <= 6000 ? parsed : { capped: true, length: encoded.length };
+  } catch {
+    return null;
+  }
+}
+
+function logFacebookNoAttachmentDiagnostics(stderr) {
+  const diagnostics = parseFacebookNoAttachmentDiagnostics(stderr);
+  if (!diagnostics) return;
+  console.info(FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS_PREFIX + JSON.stringify(diagnostics));
+}
+
 async function runFacebookBrowser(url, jobDir, cookiesPath) {
   const pythonPath = process.env.PYTHON_PATH || "python3";
   console.log("Facebook exact-post browser inspection starting.");
 
-  const { stdout } = await withBrowserLock(() =>
-    execFileAsync(
-      pythonPath,
-      [FACEBOOK_BROWSER_HELPER, url, cookiesPath || ""],
-      {
-        windowsHide: true,
-        timeout: 65000,
-        killSignal: "SIGKILL",
-        maxBuffer: 20 * 1024 * 1024,
-      }
-    )
-  );
+  let stdout;
+  try {
+    ({ stdout } = await withBrowserLock(() =>
+      execFileAsync(
+        pythonPath,
+        [FACEBOOK_BROWSER_HELPER, url, cookiesPath || ""],
+        {
+          windowsHide: true,
+          timeout: 65000,
+          killSignal: "SIGKILL",
+          maxBuffer: 20 * 1024 * 1024,
+        }
+      )
+    ));
+  } catch (error) {
+    logFacebookNoAttachmentDiagnostics(error?.stderr);
+    throw error;
+  }
 
   const line = String(stdout)
     .split(/\r?\n/)
@@ -1294,4 +1332,5 @@ module.exports = {
   buildFacebookUrlCandidates,
   fetchVerifiedFacebookAttachment,
   isIdentitySensitiveFacebookPost,
+  parseFacebookNoAttachmentDiagnostics,
 };
