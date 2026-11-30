@@ -178,9 +178,16 @@ async function sendMemberBirthday(guild, channel, settings, memberId, parts, { m
 
     let message;
     try {
+      // Removal can happen while Discord is fetching the member or adding a role.
+      const currentProfile = store.getBirthdayProfile(guild.id, memberId);
+      if (!currentProfile?.celebration_enabled || !validMmdd(currentProfile.birthday_mmdd)) {
+        if (manual) throw new Error("This member's birthday was removed. Open a new preview before sending.");
+        if (roleAdded) await member.roles.remove(settings.role_id, "Birthday removed before announcement").catch(() => {});
+        return;
+      }
       message = await channel.send({
         content: `🎉 @everyone, help us wish <@${member.id}> a very Happy Birthday!`,
-        embeds: [buildBirthdayEmbed(profile, parts.year, false, member.displayName)],
+        embeds: [buildBirthdayEmbed(currentProfile, parts.year, false, member.displayName)],
         allowedMentions: {
           parse: ["everyone"],
           users: [member.id],
