@@ -3090,7 +3090,7 @@ async function handleManagerInteraction(interaction) {
     "birthdaynonmemberselect", "birthdaynonmemberedit", "birthdaynonmembereditmodal",
     "birthdaynonmembermessage", "birthdaynonmembermessagemodal",
     "birthdaynonmemberdelete", "birthdaynonmemberdeleteconfirm",
-    "birthdayoff", "birthdayoffconfirm",
+    "birthdayoff", "birthdayoffconfirm", "birthdayremove", "birthdayremoveselect", "birthdayremoveconfirm",
   ].includes(action)) {
     await handleBirthdayManagerInteraction(interaction, action);
     return;
