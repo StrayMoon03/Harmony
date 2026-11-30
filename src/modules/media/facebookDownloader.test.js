@@ -101,3 +101,27 @@ test("small mislabeled Facebook image responses remain rejected without logging 
     }
   );
 });
+
+test("parses only the redacted no-attachment diagnostics line from helper stderr", () => {
+  const { parseFacebookNoAttachmentDiagnostics } = require("./facebookDownloader");
+  const stderr = [
+    "Harmony Chromium executable: /ms-playwright/chrome",
+    "HARMONY_FACEBOOK_BROWSER_ERROR:Matched Facebook identity but no parent story contained verified attachments; candidate key shapes=[]",
+    'HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:{"routeVideoIds":["123456"],"cdnMp4UrlCount":0}',
+  ].join("\n");
+  assert.deepEqual(parseFacebookNoAttachmentDiagnostics(stderr), { routeVideoIds: ["123456"], cdnMp4UrlCount: 0 });
+  assert.equal(parseFacebookNoAttachmentDiagnostics("HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:not json"), null);
+  assert.equal(parseFacebookNoAttachmentDiagnostics("HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:[1]"), null);
+  assert.equal(parseFacebookNoAttachmentDiagnostics(undefined), null);
+  assert.deepEqual(
+    parseFacebookNoAttachmentDiagnostics('HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:{"x":"' + "a".repeat(7000) + '"}'),
+    { capped: true, length: 7008 }
+  );
+});
+
+test("Facebook browser helper Python unit tests pass", { skip: !require("node:child_process").spawnSync("python3", ["--version"]).stdout?.length && "python3 unavailable" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const path = require("node:path");
+  const result = spawnSync("python3", [path.join(__dirname, "facebookBrowser.test.py")], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});

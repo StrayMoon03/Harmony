@@ -353,6 +353,189 @@ def parse_json_text(text):
     return payloads
 
 
+DIAGNOSTICS_PREFIX = "HARMONY_FACEBOOK_NO_ATTACHMENT_DIAGNOSTICS:"
+DIAGNOSTICS_MAX_CHARS = 4000
+# Key names whose presence anywhere in the page payload indicates Facebook
+# delivered playable video data. Only counts are logged, never the values.
+PLAYABLE_HINT_KEYS = VIDEO_KEYS + VIDEO_CONTAINER_KEYS + (
+    "dash_manifest", "dash_manifest_url", "dash_manifests",
+    "manifest_xml", "hls_playlist_url", "progressive_urls",
+)
+HTML_HINT_WORDS = (
+    "playable_url", "browser_native_hd_url", "browser_native_sd_url",
+    "dash_manifest", "progressive_url", "videoDeliveryResponseFragment",
+    "videoDeliveryLegacyFields",
+)
+NUMERIC_ID = re.compile(r"^\d{5,25}$")
+
+
+class NoAttachmentError(RuntimeError):
+    def __init__(self, message, diagnostics):
+        super().__init__(message)
+        self.diagnostics = diagnostics
+
+
+def route_video_ids(roots):
+    """Return numeric video ids declared by matched route/story params."""
+    ids = []
+    for _, _, candidate in roots:
+        if not isinstance(candidate, dict):
+            continue
+        values = []
+        if "video_id" in candidate:
+            values.append(candidate.get("video_id"))
+        if isinstance(candidate.get("video_ids"), list):
+            values.extend(candidate.get("video_ids"))
+        elif "video_ids" in candidate:
+            values.append(candidate.get("video_ids"))
+        for value in values:
+            text = normalized_text(value)
+            for part in text.split(","):
+                part = part.strip()
+                if NUMERIC_ID.match(part) and part not in ids:
+                    ids.append(part)
+    return ids[:5]
+
+
+def media_like_keys(node):
+    if not isinstance(node, dict):
+        return []
+    keys = []
+    for key in node.keys():
+        lowered = str(key).lower()
+        if key in PLAYABLE_HINT_KEYS or any(word in lowered for word in ATTACHMENT_WORDS):
+            keys.append(str(key)[:60])
+    return sorted(keys)[:15]
+
+
+def scan_payloads(payloads, video_ids):
+    """Count playable-video hints and where the route video ids appear.
+
+    Returns only key names, typenames and counts. String values are never
+    copied, so signed CDN URLs, tokens and cookies cannot leak.
+    """
+    hint_counts = {}
+    video_typenames = {}
+    id_hits = {vid: {"count": 0, "keys": set(), "inString": 0} for vid in video_ids}
+    cdn_video_urls = 0
+    stack = list(payloads)
+    visited = 0
+    while stack and visited < 2_000_000:
+        value = stack.pop()
+        visited += 1
+        if isinstance(value, dict):
+            typename = value.get("__typename")
+            if isinstance(typename, str) and "video" in typename.lower():
+                name = typename[:60]
+                video_typenames[name] = video_typenames.get(name, 0) + 1
+            for key, child in value.items():
+                if key in PLAYABLE_HINT_KEYS:
+                    hint_counts[key] = hint_counts.get(key, 0) + 1
+                if isinstance(child, (str, int)) and not isinstance(child, bool):
+                    text = str(child)
+                    if text in id_hits:
+                        id_hits[text]["count"] += 1
+                        id_hits[text]["keys"].add(str(key)[:60])
+                    elif isinstance(child, str):
+                        for vid in video_ids:
+                            if vid in text:
+                                id_hits[vid]["inString"] += 1
+                        if valid_media_url(child) and ".mp4" in urlparse(child).path.lower():
+                            cdn_video_urls += 1
+                else:
+                    stack.append(child)
+        elif isinstance(value, list):
+            stack.extend(value)
+    return {
+        "playableKeyCounts": dict(sorted(hint_counts.items())),
+        "cdnMp4UrlCount": cdn_video_urls,
+        "videoTypenames": dict(sorted(video_typenames.items())[:15]),
+        "routeVideoIdHits": [
+            {
+                "videoId": vid,
+                "valueCount": hit["count"],
+                "keys": sorted(hit["keys"])[:12],
+                "inStringCount": hit["inString"],
+            }
+            for vid, hit in id_hits.items()
+        ],
+        "scanTruncated": bool(stack),
+    }
+
+
+def html_hint_counts(html):
+    text = html or ""
+    return {word: text.count(word) for word in HTML_HINT_WORDS}
+
+
+def path_kind(url):
+    try:
+        path = urlparse(url).path.lower()
+    except Exception:
+        return "unknown"
+    for kind, pattern in (
+        ("reel", r"/reels?/"), ("watch", r"/watch"), ("videos", r"/videos/"),
+        ("share-v", r"/share/v/"), ("share-r", r"/share/r/"),
+        ("share-p", r"/share/p/"), ("share", r"/share/"),
+        ("posts", r"/posts/"), ("permalink", r"/permalink"),
+        ("login", r"/login"), ("checkpoint", r"/checkpoint"),
+    ):
+        if re.search(pattern, path):
+            return kind
+    return "other"
+
+
+def no_attachment_diagnostics(roots, target_ids, payloads, final_url, html, payload_sources):
+    """Build a size-capped, redacted summary for the no-attachment failure."""
+    video_ids = route_video_ids(roots)
+    candidates = []
+    for score, size, candidate in roots[:6]:
+        if not isinstance(candidate, dict):
+            continue
+        typename = candidate.get("__typename")
+        candidates.append({
+            "score": score,
+            "size": size,
+            "typename": typename[:60] if isinstance(typename, str) else None,
+            "mediaKeys": media_like_keys(candidate),
+        })
+    summary = {
+        "finalPathKind": path_kind(final_url),
+        "targetIdCount": len(target_ids),
+        "candidateCount": len(roots),
+        "routeVideoIds": video_ids,
+        "routeVideoIdsAreTargets": [vid in target_ids for vid in video_ids],
+        "payloadCount": len(payloads),
+        "payloadSources": payload_sources,
+        "candidates": candidates,
+        "htmlHintCounts": html_hint_counts(html),
+    }
+    summary.update(scan_payloads(payloads, video_ids))
+    return cap_diagnostics(summary)
+
+
+def cap_diagnostics(summary):
+    encoded = json.dumps(summary, separators=(",", ":"))
+    if len(encoded) <= DIAGNOSTICS_MAX_CHARS:
+        return summary
+    summary = dict(summary)
+    summary["candidates"] = summary.get("candidates", [])[:2]
+    summary["videoTypenames"] = dict(list(summary.get("videoTypenames", {}).items())[:5])
+    for hit in summary.get("routeVideoIdHits", []):
+        hit["keys"] = hit["keys"][:4]
+    summary["capped"] = True
+    encoded = json.dumps(summary, separators=(",", ":"))
+    if len(encoded) <= DIAGNOSTICS_MAX_CHARS:
+        return summary
+    return {
+        "capped": True,
+        "finalPathKind": summary.get("finalPathKind"),
+        "routeVideoIds": summary.get("routeVideoIds", [])[:2],
+        "playableKeyCounts": summary.get("playableKeyCounts"),
+        "cdnMp4UrlCount": summary.get("cdnMp4UrlCount"),
+    }
+
+
 def main():
     if len(sys.argv) < 2:
         raise RuntimeError("Facebook URL is required")
@@ -363,6 +546,8 @@ def main():
         raise RuntimeError(f"Facebook cookies are {cookie_health}")
 
     payloads = []
+    payload_sources = {"response": 0, "script": 0}
+    page_html = ""
     final_url = target_url
     identity_urls = [target_url]
     with sync_playwright() as playwright:
@@ -388,6 +573,7 @@ def main():
                         return
                     for payload in parse_json_text(response.text()):
                         payloads.append(payload)
+                        payload_sources["response"] += 1
                 except Exception:
                     pass
 
@@ -411,7 +597,15 @@ def main():
                 raise RuntimeError("Facebook session is not logged in")
 
             for text in page.locator('script[type="application/json"]').all_text_contents():
-                payloads.extend(parse_json_text(text))
+                parsed_scripts = parse_json_text(text)
+                payloads.extend(parsed_scripts)
+                payload_sources["script"] += len(parsed_scripts)
+            try:
+                # Kept in memory only to count playable-video marker words for
+                # the no-attachment diagnostics; never printed.
+                page_html = page.content()
+            except Exception:
+                page_html = ""
         finally:
             browser.close()
 
@@ -444,10 +638,17 @@ def main():
         for _, _, candidate in roots[:6]:
             if isinstance(candidate, dict):
                 shapes.append(sorted(str(key) for key in candidate.keys())[:20])
-        raise RuntimeError(
+        message = (
             "Matched Facebook identity but no parent story contained verified attachments; "
             "candidate key shapes=" + json.dumps(shapes, separators=(",", ":"))
         )
+        try:
+            diagnostics = no_attachment_diagnostics(
+                roots, target_ids, payloads, final_url, page_html, payload_sources
+            )
+        except Exception as error:
+            diagnostics = {"diagnosticsError": type(error).__name__}
+        raise NoAttachmentError(message, diagnostics)
 
     print(PREFIX + json.dumps({
         "finalUrl": final_url,
@@ -465,4 +666,10 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         print(ERROR_PREFIX + str(error), file=sys.stderr)
+        diagnostics = getattr(error, "diagnostics", None)
+        if diagnostics is not None:
+            print(
+                DIAGNOSTICS_PREFIX + json.dumps(diagnostics, separators=(",", ":")),
+                file=sys.stderr,
+            )
         sys.exit(1)
