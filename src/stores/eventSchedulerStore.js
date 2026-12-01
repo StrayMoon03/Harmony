@@ -124,14 +124,14 @@ function candidateMatchesCalendarEvent(candidate, event) {
   return sameSource || (sameDate && (sameTitle || similarTitle || sameDateIdentityTitle || sameTime)) || (sameTitle && sameTime);
 }
 
-function createEvent({ guildId, sourceChannelId, destinationChannelId, title, link, timezone, eventAt, eventEndAt = null, eventDate, eventTimezone, eventLocation, calendarType, category, member = null, allDay = false, description, createdBy, announcements, calendarEventType = null, eventChannelId = null, discordEventId = null, discordEventOrigin = "harmony", recurrenceSeriesId = null, recurrenceRule = null, recurrenceIndex = null, recurrenceEndDate = null, recurrenceEndCount = null, recurrenceException = false, recurrenceNativeEnabled = false, recurrenceDefaultDescription = null, announcementChannelId = null, announcementOffsets = [], announcementMessage = null }) {
+function createEvent({ guildId, sourceChannelId, destinationChannelId, title, link, timezone, eventAt, eventEndAt = null, eventDate, eventTimezone, eventLocation, calendarType, category, member = null, allDay = false, description, createdBy, announcements, calendarEventType = null, eventChannelId = null, discordEventId = null, discordEventOrigin = "harmony", recurrenceSeriesId = null, recurrenceRule = null, recurrenceIndex = null, recurrenceEndDate = null, recurrenceEndCount = null, recurrenceException = false, recurrenceNativeEnabled = false, recurrenceDefaultDescription = null, announcementChannelId = null, announcementOffsets = [], announcementMessage = null, withinTransaction = false }) {
   const db = getDb();
   const now = new Date().toISOString();
   // The legacy announcement column is NOT NULL, but calendar-only all-day
   // events do not need a timezone. Keep that legacy column valid without
   // inventing an event timezone; event_timezone remains nullable metadata.
   const storedTimezone = timezone || "America/New_York";
-  db.exec("BEGIN IMMEDIATE");
+  if (!withinTransaction) db.exec("BEGIN IMMEDIATE");
   try {
     const result = db.prepare(`
       INSERT INTO scheduled_events (
@@ -151,16 +151,17 @@ function createEvent({ guildId, sourceChannelId, destinationChannelId, title, li
     for (const item of announcements || []) {
       insert.run(eventId, item.scheduledFor, item.message, now);
     }
-    db.exec("COMMIT");
+    if (!withinTransaction) db.exec("COMMIT");
     return eventId;
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (!withinTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }
 
-function createCalendarEvent({ guildId, calendarChannelId, title, link = "", timezone = "America/New_York", eventAt = null, eventEndAt = null, eventDate, eventTimezone = timezone, eventLocation = null, calendarType, category, member = null, allDay = false, description = null, createdBy, calendarEventType = null, eventChannelId = null, discordEventId = null, discordEventOrigin = "harmony", recurrenceSeriesId = null, recurrenceRule = null, recurrenceIndex = null, recurrenceEndDate = null, recurrenceEndCount = null, recurrenceException = false, recurrenceNativeEnabled = false, recurrenceDefaultDescription = null, announcementChannelId = null, announcementOffsets = [], announcementMessage = null }) {
+function createCalendarEvent({ guildId, calendarChannelId, title, link = "", timezone = "America/New_York", eventAt = null, eventEndAt = null, eventDate, eventTimezone = timezone, eventLocation = null, calendarType, category, member = null, allDay = false, description = null, createdBy, calendarEventType = null, eventChannelId = null, discordEventId = null, discordEventOrigin = "harmony", recurrenceSeriesId = null, recurrenceRule = null, recurrenceIndex = null, recurrenceEndDate = null, recurrenceEndCount = null, recurrenceException = false, recurrenceNativeEnabled = false, recurrenceDefaultDescription = null, announcementChannelId = null, announcementOffsets = [], announcementMessage = null, withinTransaction = false }) {
   return createEvent({
+    withinTransaction,
     guildId,
     sourceChannelId: calendarChannelId || "",
     destinationChannelId: calendarChannelId || "",
@@ -372,7 +373,7 @@ function createOrGetCalendarCandidate({ guildId, title = null, proposedEventAt =
   // A discovery source URL can legitimately support multiple distinct dates
   // (for example one tour announcement linking to every tour stop). Source
   // identity and event-date/title matching, not URL equality, dedupe these.
-  const isDiscovery = sourceType === 'automatic_discovery';
+  const isDiscovery = sourceType === 'automatic_discovery' || sourceType === 'owner_entry';
   const normalizedUrl = isDiscovery ? null : normalizeCandidateUrl(sourceUrl);
   const hasDiscoveryIdentity = isDiscovery && sourceProvider && discoveryKey;
   if (!normalizedUrl && !discordEventId && !hasDiscoveryIdentity) throw new Error('A complete http(s) source link is required.');
@@ -458,7 +459,7 @@ function createOrGetCalendarCandidate({ guildId, title = null, proposedEventAt =
     }
   }
 
-  const strong = title && proposedEventDate
+  const strong = sourceType !== 'owner_entry' && title && proposedEventDate
     ? db.prepare(`SELECT * FROM calendar_candidates WHERE guild_id = ? AND status IN ('open','processing','added','linked') AND proposed_event_date = ? AND lower(trim(title)) = lower(trim(?)) LIMIT 1`).get(guildId, proposedEventDate, title)
     : null;
   if (strong) return { candidate: strong, duplicate: true, duplicateReason: 'same-title-date' };
@@ -1094,7 +1095,53 @@ function markFailed(id, error) {
   `).run(String(error || "Unknown send error").slice(0, 500), id);
 }
 
+
+// Explicit owner approval uses the existing candidate row as a durable replay
+// receipt. No open queue is exposed: receipt + event + Radar linkage commit
+// together. Ordinary createCalendarEvent callers retain their own transaction.
+function publishOwnerEntry({ guildId, calendarType, destinationLabel, input, actorId, onSaved = () => {} }) {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = createOrGetCalendarCandidate({ ...input, guildId, sourceType: "owner_entry" });
+    const c = result.candidate;
+    if (!c) throw new Error("The calendar entry could not be recorded.");
+    let event;
+    if (["added", "linked"].includes(c.status)) {
+      event = getEvent(guildId, c.calendar_event_id);
+      if (!event || event.cancelled_at || event.calendar_type !== calendarType) throw new Error("The existing event is unavailable or belongs to another calendar. It was not recreated.");
+    } else {
+      if (c.status !== "open") throw new Error("This entry was already handled. Its decision was preserved.");
+      const settings = getCalendarChannels(guildId) || {};
+      let metadata = {}; try { metadata = JSON.parse(c.source_metadata || "{}"); } catch { /* Validated input supplied by owner service. */ }
+      // Conservative exact-event protection across separately opened drafts.
+      // Never reuse the aggressive discovery title matcher for owner entries.
+      const exact = db.prepare(`SELECT * FROM scheduled_events WHERE guild_id=? AND calendar_type=?
+        AND cancelled_at IS NULL AND title=? AND event_date=? AND event_at IS ? AND COALESCE(link,'')=? LIMIT 1`)
+        .get(guildId, calendarType, c.title, c.proposed_event_date, c.proposed_event_at, c.source_url || '');
+      if (exact) {
+        decideCalendarCandidate(guildId, c.id, "linked", actorId, "Exact existing calendar event retained", exact.id);
+        event = getEvent(guildId, exact.id);
+      } else {
+        const id = createCalendarEvent({ guildId, calendarType,
+          calendarChannelId: settings[calendarType === "stray_kids" ? "stray_kids_channel_id" : "community_channel_id"] || null,
+          title: c.title, link: c.source_url || "", eventDate: c.proposed_event_date,
+          eventAt: c.proposed_event_at, eventTimezone: c.proposed_event_timezone, timezone: c.proposed_event_timezone,
+          allDay: !c.proposed_event_at, category: metadata.calendarCategory || "other", description: c.submitted_note,
+          createdBy: actorId, withinTransaction: true });
+        decideCalendarCandidate(guildId, c.id, "added", actorId, "Explicit owner calendar approval", id);
+        event = getEvent(guildId, id);
+      }
+    }
+    const outcome = { kind: "event", guildId, calendarType, destinationLabel, record: event, disposition: "owner_approved" };
+    onSaved(outcome);
+    db.exec("COMMIT");
+    return outcome;
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+}
+
 module.exports = {
+  publishOwnerEntry,
   createEvent,
   createCalendarEvent,
   getEvent,

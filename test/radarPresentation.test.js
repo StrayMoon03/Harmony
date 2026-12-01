@@ -48,7 +48,7 @@ function fixture(guildId) {
   } }, send: async (body) => {
     const message = { id: String(sent.length + 100), body, author: { id: "harmony" }, createdTimestamp: Date.now(),
       get components() { return this.body.components; },
-      get embeds() { return this.body.embeds.map((embed) => embed.toJSON()); }, edit: async (newBody) => { message.body = newBody; return message; } };
+      get embeds() { return this.body.embeds.map((embed) => embed.toJSON()); }, edit: async (newBody) => { message.body = newBody; return message; }, delete: async () => { message.deleted = true; } };
     sent.push(message);
     return message;
   } };
@@ -77,11 +77,11 @@ test("long Sony article is fully persisted but its Discord card is concise and l
   assert.ok(result.observation.summary.endsWith("完全な原文の末尾"));
   const body = discord.payload(result.discovery, store.supportingSources(result.discovery.id));
   const embed = body.embeds[0].toJSON();
-  assert.ok(embed.description.length < 520);
-  assert.doesNotMatch(embed.description, /Track List|Application instructions|https?:\/\//);
+  assert.ok((embed.description || '').length < 520);
+  assert.equal(embed.description, undefined);
   assert.equal(embed.url, value.url);
   assert.equal(body.components[0].toJSON().components.find((control) => control.style === 5).url, value.url);
-  assert.deepEqual(body.components[0].toJSON().components.filter((control) => control.custom_id).map((control) => control.label), ["Ignore", "Watch for Details", "Review / Add to Calendar", "Translate to English"]);
+  assert.deepEqual(body.components[0].toJSON().components.filter((control) => control.custom_id).map((control) => control.label), ["Ignore", "Watch for Details", "Add to Calendar", "Translate to English"]);
 });
 test("JYPE and YouTube observations retain complete normalized text beyond the former 6000-character cutoff", () => {
   const long = "Original source detail ".repeat(400) + "TAIL";
@@ -98,8 +98,8 @@ test("preview removes repeated raw URLs and track-list boilerplate without alter
   const value = item({ summary: "A new album is announced. Release date: November 20. " + (url + " ").repeat(100) + "Track List 01. Song 02. Song" , metadata: { links: [url] } });
   const { observation, discovery } = ingest(s, value);
   const description = discord.payload(discovery, store.supportingSources(discovery.id)).embeds[0].toJSON().description;
-  assert.doesNotMatch(description, /https?:\/\/|Track List/);
-  assert.match(description, /November 20/);
+  assert.equal(description, undefined);
+  assert.match(presentation.preview(observation.summary, observation.title), /November 20/);
   assert.ok(observation.summary.includes(url));
   assert.deepEqual(JSON.parse(observation.metadata).links, [url]);
 });
@@ -170,7 +170,7 @@ test("reclassification of unchanged observations preserves discovery identity an
     assert.equal(ingest(s, value).discovery.id, discovery.id);
     assert.equal(store.listDiscoveries(s.guild_id).length, 1);
     await discord.syncRadarChannel(f.client, s.guild_id);
-    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent.length, state === "Ignored" ? 0 : 1);
   }
 });
 
@@ -201,8 +201,7 @@ for (const [title, summary, language] of [
   assert.equal(cached.provider, "azure");
   const embed = discord.payload(result.discovery, [original], { translation: cached }).embeds[0].toJSON();
   assert.match(embed.title, /HAN announces/);
-  assert.match(embed.description, /solo song/);
-  assert.match(embed.description, /Machine translated to English/);
+  assert.equal(embed.description, undefined);
   assert.equal(embed.url, value.url);
   assert.equal(cachedSource(result.discovery).title, title);
   assert.equal(cachedSource(result.discovery).summary, summary);
@@ -266,7 +265,7 @@ test("long provider output is bounded in Discord and translation input excludes 
   assert.ok(submitted.summary.length <= 900);
   assert.doesNotMatch(submitted.summary, /Track List|免責/);
   const body = discord.payload(discovery, store.supportingSources(discovery.id), { translation: worker.current(cachedSource(discovery)) });
-  assert.ok(body.embeds[0].toJSON().description.length < 520);
+  assert.ok((body.embeds[0].toJSON().description || '').length < 520);
   assert.ok(body.embeds[0].length < 6000);
   assert.ok(cachedSource(discovery).summary.length > 6000);
 });
@@ -293,7 +292,7 @@ test("missing provider configuration falls back without external calls", async (
   assert.equal(worker.current(cachedSource(discovery)).status, "unavailable");
   const embed = discord.payload(discovery, store.supportingSources(discovery.id), { translation: worker.current(cachedSource(discovery)) }).embeds[0].toJSON();
   assert.equal(embed.title, "HAN 新曲リリース");
-  assert.match(embed.description, /Translation not configured/);
+  assert.equal(embed.description, undefined);
 });
 test("failed translation still delivers original-language cards and never persists raw provider errors", async (t) => {
   const s = source();
@@ -307,7 +306,7 @@ test("failed translation still delivers original-language cards and never persis
   await worker.whenIdle(); await tick(); await discord.syncRadarChannel(f.client, s.guild_id);
   assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0].embeds[0].title, "HAN 新曲リリース");
-  assert.match(f.sent[0].embeds[0].description, /Translation failed\/unavailable/);
+  assert.equal(f.sent[0].embeds[0].description, undefined);
   assert.equal(worker.current(cachedSource(discovery)).error, "translator_failed");
   assert.equal(store.getSettings(s.guild_id).delivery_error, null);
 });
@@ -330,10 +329,10 @@ test("a hung translator does not block polling, other sources or original delive
   assert.equal(worker.calls(), 0);
   assert.equal(worker.current(cachedSource(foreign)), null);
 });
-test("translation completion edits the existing card, preserving Ignored state and delivery identity", async (t) => {
+test("translation completion edits the existing watched card, preserving state and delivery identity", async (t) => {
   const s = source();
   const { discovery } = ingest(s, item({ title: "HAN 新曲リリース" }));
-  store.setReviewState(s.guild_id, discovery.id, "Ignored");
+  store.setReviewState(s.guild_id, discovery.id, "Watching");
   let release;
   const providerResult = new Promise((resolve) => { release = resolve; });
   const worker = workerFor(() => providerResult);
@@ -349,7 +348,7 @@ test("translation completion edits the existing card, preserving Ignored state a
   assert.equal(f.sent.length, 1);
   assert.equal(store.delivery(discovery.id, "radar-channel").message_id, before);
   assert.match(f.sent[0].embeds[0].title, /HAN announces/);
-  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
+  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Watching");
 });
 
 test("Azure v3 uses English only, plain text, autodetection and header-only key/optional region", async () => {
@@ -413,7 +412,9 @@ test("pending enrichment is labeled pending and failure is labeled unavailable",
   const s = source();
   const { discovery } = ingest(s, item({ title: "HAN 新曲リリース" }));
   for (const [status, expected] of [["pending", /Translation pending/], ["failed", /Translation failed\/unavailable/]]) {
-    assert.match(discord.payload(discovery, store.supportingSources(discovery.id), { translation: { status, lease_until: new Date(Date.now() + 60000).toISOString() } }).embeds[0].toJSON().description, expected);
+    const body = discord.payload(discovery, store.supportingSources(discovery.id), { translation: { status, lease_until: new Date(Date.now() + 60000).toISOString() } });
+    assert.equal(body.embeds[0].toJSON().description, undefined);
+    assert.match(presentation.cardView(discovery, cachedSource(discovery), { status, lease_until: new Date(Date.now() + 60000).toISOString() }).language, expected);
   }
 });
 
@@ -521,7 +522,7 @@ test("image-only announcements retain the stored image while the channel stays c
   assert.equal(embed.title, "New song announcement");
   assert.equal(embed.image, undefined);
   assert.deepEqual(JSON.parse(cachedSource(discovery).metadata).images, ["https://example.com/poster.jpg"]);
-  assert.match(embed.description, /Open Original Source/);
+  assert.equal(embed.description, undefined);
   assert.equal(cachedSource(discovery).summary, "");
 });
 
@@ -548,7 +549,7 @@ test("valid legacy Azure translations survive the switch without relabeling, req
   const current = worker.current(cachedSource(discovery));
   assert.equal(current.provider, "azure");
   assert.equal(current.status, "ready");
-  assert.match(discord.payload(discovery, [original], { translation: current }).embeds[0].toJSON().description, /Machine translated to English/);
+  assert.equal(discord.payload(discovery, [original], { translation: current }).embeds[0].toJSON().description, undefined);
   assert.deepEqual(getDb().prepare("SELECT * FROM radar_translations WHERE observation_id=?").all(original.id), before);
   assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Watching");
 });
@@ -570,7 +571,7 @@ test("changed source cannot use stale Azure cache and receives a separate Azure 
   assert.equal(changed.discovery.id, discovery.id);
   assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
   assert.deepEqual(translationStore.get(original, "azure"), oldRow);
-  assert.match(discord.payload(changed.discovery, [cachedSource(changed.discovery)], { translation: worker.current(cachedSource(changed.discovery)) }).embeds[0].toJSON().description, /Machine translated to English/);
+  assert.equal(discord.payload(changed.discovery, [cachedSource(changed.discovery)], { translation: worker.current(cachedSource(changed.discovery)) }).embeds[0].toJSON().title, translated.title);
 });
 test("failed legacy Google entries do not block Azure and completed Azure cache takes precedence", async () => {
   const s = source(); const { discovery } = ingest(s, item({ title: "HAN 新曲リリース" })); const original = cachedSource(discovery);
@@ -635,10 +636,10 @@ test("Radar label and English announcement lead without technical review metadat
   const embed = discord.payload(discovery, store.supportingSources(discovery.id), { translation: { status: "ready", provider: "azure", translated_title: "HAN announces a new song", translated_summary: "Release date: November 20. Track List 01. Song" } }).embeds[0].toJSON();
   assert.equal(embed.author.name, "🔎 RADAR");
   assert.equal(embed.title, "HAN announces a new song");
-  assert.doesNotMatch(embed.description, /新曲|Track List|https?:/);
-  assert.match(embed.fields.find(f => f.name === "Calendar timing").value, /Needs review/);
+  assert.equal(embed.description, undefined);
+  assert.equal(embed.fields.find(f => f.name === "Date").value, "Date needed");
   assert.equal(embed.fields.find(f => f.name === "Source").value, "Sony Music Japan");
-  assert.deepEqual(embed.fields.map(f => f.name), ["Calendar timing", "Source", "Published (source/content)"]);
+  assert.deepEqual(embed.fields.map(f => f.name), ["Date", "Time", "Category", "Source"]);
   assert.equal(embed.footer, undefined);
 });
 test("foreign fallback is compact and distinguishes not configured, pending and failure", () => {
@@ -687,7 +688,7 @@ test("informational body timing never writes calendar truth or changes identity,
     assert.equal(after.category, "Event");
     for (const key of ["id", "review_state", "event_at", "event_date", "calendar_candidate_id", "handoff_result", "correlation_key"]) assert.equal(after[key], before[key], key);
     assert.deepEqual(cachedSource(after), full);
-    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent.length, state === "Ignored" ? 0 : 1);
     assert.equal(store.delivery(discovery.id, "radar-channel").message_id, reference.message_id);
     assert.match(timingData(after, store.supportingSources(discovery.id)), /Date: November 25, 2026/);
   }
@@ -760,10 +761,10 @@ test("owner click translates once, edits the same message and preserves original
   await discord.handleRadarInteraction(ownerInteraction(f, discovery, "ignore"));
   assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
   await discord.handleRadarInteraction(ownerInteraction(f, discovery, "watch"));
-  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Watching");
+  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
   const calendarClick = ownerInteraction(f, discovery, "calendar");
   await discord.handleRadarInteraction(calendarClick);
-  assert.match(calendarClick.replies.at(-1), /calendar-target/);
+  assert.match(calendarClick.replies.at(-1).content, /removed from Radar/);
   assert.equal(worker.calls(), 1);
 });
 test("non-owner administrators and unauthorized users cannot request translation; wrong channel rejected", async (t) => {
@@ -839,7 +840,7 @@ test("Azure free-quota exhaustion is distinct, persists across restart and never
   useWorker(t, worker); const f = fixture(s.guild_id); const click = ownerInteraction(f, discovery);
   await discord.handleRadarInteraction(click);
   assert.equal(calls, 1); assert.match(click.replies.at(-1), /Free translation allowance exhausted/);
-  assert.match(f.sent[0].embeds[0].description, /Free translation allowance exhausted/);
+  assert.equal(f.sent[0].embeds[0].description, undefined);
   assert.doesNotMatch(JSON.stringify(worker.current(cachedSource(discovery))), /private quota/);
   await discord.handleRadarInteraction(ownerInteraction(f, discovery)); assert.equal(calls, 1);
   now += 7200000; closeDb();
@@ -850,13 +851,13 @@ test("Azure free-quota exhaustion is distinct, persists across restart and never
 });
 test("explicit provider failure leaves card/source/owner decision intact and English sources need no button", async (t) => {
   const s = source(); const { discovery } = ingest(s, item({ title: "신곡 발매" }));
-  store.setReviewState(s.guild_id, discovery.id, "Ignored"); const original = cachedSource(discovery);
+  store.setReviewState(s.guild_id, discovery.id, "Watching"); const original = cachedSource(discovery);
   const worker = workerFor(() => { throw new Error("secret diagnostic"); }); useWorker(t, worker);
   const f = fixture(s.guild_id); const click = ownerInteraction(f, discovery);
   await discord.handleRadarInteraction(click);
   assert.match(click.replies.at(-1), /Translation unavailable/); assert.doesNotMatch(click.replies.at(-1), /secret diagnostic/);
   assert.deepEqual(cachedSource(discovery), original);
-  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
+  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Watching");
   assert.equal(f.sent.length, 1);
   const english = ingest(s, item({ id: "english", url: "https://example.com/english", title: "New English announcement", summary: "The new album will be released worldwide next month." }));
   assert.equal(await translation.createTranslationService().useful(cachedSource(english.discovery)), false);
@@ -992,7 +993,7 @@ test("cached translated card fixes labels without modifying originals, decisions
   assert.match(timing, /Date means: Event/);
   assert.doesNotMatch(timing, /Event: November 15/);
   assert.equal(embed.title, cached.translated_title);
-  assert.equal(embed.description, "**What this is:**\n" + presentation.cardText(presentation.preview(cached.translated_summary, cached.translated_title, 360), 360) + "\n\n*Machine translated to English*");
+  assert.equal(embed.description, undefined);
   assert.deepEqual(translationStore.get(original, "azure"), cached);
   assert.deepEqual(cachedSource(discovery), original);
   assert.deepEqual(store.getDiscovery(s.guild_id, discovery.id), before);

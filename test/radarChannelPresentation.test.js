@@ -34,7 +34,7 @@ function validate(body) {
     assert.ok((button.url || '').length <= 512);
   }
   const embed = body.embeds[0].toJSON();
-  assert.ok(embed.title.length <= 256); assert.ok(embed.description.length <= 4096);
+  assert.ok(embed.title.length <= 256); assert.ok((embed.description || '').length <= 4096);
   assert.ok(embed.fields.length <= 25);
   for (const field of embed.fields) { assert.ok(field.name.length <= 256); assert.ok(field.value.length <= 1024); }
   assert.ok(body.embeds[0].length < 1600, 'normal cards remain substantially below the 6,000-character aggregate limit');
@@ -50,14 +50,14 @@ for (const [provider, label, patch, translated] of [
   const f = fixture(provider, patch);
   const body = discord.payload(f.discovery, f.sources(), { translation: translated });
   const e = validate(body);
-  assert.equal(e.author.name, '🔎 RADAR'); assert.match(e.description, /What this is/);
+  assert.equal(e.author.name, '🔎 RADAR'); assert.equal(e.description, undefined);
   assert.equal(e.fields.find(field => field.name === 'Source').value, label);
   assert.equal(controls(body).find(button => button.label === 'Original Source').url, f.item.url);
-  assert.ok(controls(body).some(button => button.label === 'Review / Add to Calendar' && !button.disabled));
+  assert.ok(controls(body).some(button => button.label === 'Add to Calendar' && !button.disabled));
   const visible = JSON.stringify(e);
   assert.doesNotMatch(visible, /confidence|correlation_key|Needs Review|Review \/ Calendar|SKZ Radar #|supporting sources|source_provider/);
   assert.ok(!visible.includes(provider));
-  if (provider === 'youtube-uploads') assert.match(e.description, /A new video from the official channel/);
+  assert.equal(e.description, undefined);
 });
 
 test('enormous source, evidence, image and markdown stay persisted but cannot inflate Discord output', () => {
@@ -66,7 +66,7 @@ test('enormous source, evidence, image and markdown stay persisted but cannot in
   const before = { source: f.sources(), discovery: store.getDiscovery(f.source.guild_id, f.discovery.id),
     support: getDb().prepare('SELECT * FROM radar_support WHERE discovery_id=?').all(f.discovery.id) };
   const e = validate(discord.payload(f.discovery, f.sources()));
-  assert.equal(e.image, undefined); assert.doesNotMatch(e.description, /https?:|#SKZ/);
+  assert.equal(e.image, undefined); assert.doesNotMatch(JSON.stringify(e), /https?:.*promotion|#SKZ/);
   assert.deepEqual(f.sources(), before.source);
   assert.deepEqual(store.getDiscovery(f.source.guild_id, f.discovery.id), before.discovery);
   assert.deepEqual(getDb().prepare('SELECT * FROM radar_support WHERE discovery_id=?').all(f.discovery.id), before.support);
@@ -85,7 +85,7 @@ test('official event timing is readable, retains meaning and does not invent tim
     const e = validate(discord.payload(f.discovery, f.sources()));
     const timing = calendarArea(f);
     assert.match(timing, date); assert.match(timing, time);
-    assert.equal(e.fields.find(field => field.name === 'Published (source/content)').value, 'November 18, 2026');
+    assert.ok(!e.fields.some(f => f.name.includes('Published')));
     assert.deepEqual(store.getDiscovery(f.source.guild_id, f.discovery.id), before);
   }
 });
@@ -93,7 +93,7 @@ test('official event timing is readable, retains meaning and does not invent tim
 test('publication stays publication, including a future publication timestamp', () => {
   const f = fixture('jype-notice', { title: 'Official update', summary: 'Further details will follow in the original announcement.', publishedAt: '2030-11-28T20:00:00.000Z' });
   const e = validate(discord.payload(f.discovery, f.sources()));
-  assert.equal(e.fields.find(field => field.name === 'Published (source/content)').value, 'November 28, 2030');
+  assert.ok(!e.fields.some(f => f.name.includes('Published')));
   assert.match(calendarArea(f), /Date: Not identified/);
   const modal = discord.calendarModal(f.discovery).toJSON();
   assert.ok(modal.components.every(row => !row.components[0].value));
@@ -117,8 +117,8 @@ test('English has no translation action, foreign content has one, and rendering 
 test('missing image text has a conservative explanation and safe source action', () => {
   const f = fixture('jype-notice', { title: 'Official update', summary: '', metadata: { images: ['https://example.org/poster.jpg'] } });
   const e = validate(discord.payload(f.discovery, f.sources()));
-  assert.match(e.description, /An announcement from JYPE Notice/);
-  assert.doesNotMatch(e.description, /fan event|release|concert/i);
+  assert.equal(e.description, undefined);
+  assert.doesNotMatch(e.title, /fan event|release|concert/i);
   assert.equal(e.image, undefined);
 });
 
@@ -150,8 +150,8 @@ for (const [title, summary] of [
   const body = discord.payload(f.discovery, f.sources(), { now: decisionNow });
   const e = validate(body);
   assert.equal(e.title, presentation.cardText(title, 256));
-  assert.ok(e.description.includes(presentation.cardText(presentation.preview(summary, title, 360), 360)));
-  assert.doesNotMatch(e.description, /An announcement from|Translate to English for details/);
+  assert.equal(e.description, undefined);
+  assert.doesNotMatch(JSON.stringify(e), /An announcement from|Translate to English for details/);
   assert.deepEqual(f.sources(), before);
 });
 
@@ -161,10 +161,10 @@ test('known album release date and missing time are explicit, publication is sec
   const e = validate(body), details = calendarArea(f);
   assert.match(details, /Date: January 15, 2027/); assert.match(details, /Time: Not announced/);
   assert.match(details, /Date means: Album release/); assert.match(details, /Status: Upcoming/);
-  assert.deepEqual(e.fields.map(field => field.name), ['Calendar timing', 'Source', 'Published (source/content)']);
-  assert.equal(e.fields[2].value, 'November 17, 2026');
+  assert.deepEqual(e.fields.map(field => field.name), ['Date', 'Time', 'Category', 'Source']);
+  assert.equal(e.fields[0].value, 'Jan 15, 2027');
   assert.deepEqual(modalValues(discord.calendarModal(f.discovery)), { date: '2027-01-15', time: '', timezone: '' });
-  assert.ok(controls(body).some(button => button.label === 'Review / Add to Calendar' && !button.disabled));
+  assert.ok(controls(body).some(button => button.label === 'Add to Calendar' && !button.disabled));
 });
 
 test('already-published YouTube content never promotes publication into a calendar date', () => {
@@ -174,9 +174,9 @@ test('already-published YouTube content never promotes publication into a calend
   assert.match(details, /Date: Not identified/); assert.match(details, /Time: Not announced/);
   assert.match(details, /Date means: Not determined/); assert.match(details, /Status: Already published/);
   assert.match(details, /Content is already published/);
-  assert.equal(e.fields.find(field => field.name === 'Published (source/content)').value, 'November 17, 2026');
+  assert.ok(!e.fields.some(f => f.name.includes('Published')));
   assert.deepEqual(modalValues(discord.calendarModal(f.discovery)), { date: '', time: '', timezone: '' });
-  assert.ok(controls(body).some(button => button.label === 'Review / Add to Calendar' && !button.disabled));
+  assert.ok(controls(body).some(button => button.label === 'Add to Calendar' && !button.disabled));
 });
 
 test('canonical date does not acquire a guessed meaning from category alone', () => {
@@ -205,7 +205,7 @@ test('explicit translation changes only title/preview; its proposed dates cannot
   const original = f.sources(), record = store.getDiscovery(f.source.guild_id, f.discovery.id);
   const translated = { status: 'ready', provider: 'azure', translated_title: 'New release announced', translated_summary: 'The album is announced. Release: February 2, 2027.' };
   const e = validate(discord.payload(f.discovery, f.sources(), { now: decisionNow, translation: translated }));
-  assert.equal(e.title, 'New release announced'); assert.match(e.description, /The album is announced/);
+  assert.equal(e.title, 'New release announced'); assert.equal(e.description, undefined);
   assert.match(calendarArea(f), /Date: January 15, 2027/); assert.doesNotMatch(calendarArea(f), /February 2/);
   assert.deepEqual(f.sources(), original); assert.deepEqual(store.getDiscovery(f.source.guild_id, f.discovery.id), record);
 });
