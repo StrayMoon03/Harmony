@@ -120,7 +120,7 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:findnative`).setLabel("🔎 Find Discord Event").setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`${prefix}:birthdays`).setLabel("🎂 Birthdays").setStyle(ButtonStyle.Primary),
       roomLinkEntry,
-    )];
+    ), ownerCalendarWorkspaceRow(calendarType)];
   }
   if (calendarType === "stray_kids") {
     return [row, new ActionRowBuilder().addComponents(
@@ -129,9 +129,16 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:candidate-inbox`).setLabel(pendingDiscoveryLabel(guildId)).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`${prefix}:discovery-status`).setLabel("📊 Discovery Status").setStyle(ButtonStyle.Secondary),
       roomLinkEntry,
-    )];
+    ), ownerCalendarWorkspaceRow(calendarType)];
   }
-  return [row];
+  return [row, ownerCalendarWorkspaceRow(calendarType)];
+}
+
+function ownerCalendarWorkspaceRow(calendarType) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`harmony-manager:owner:open:${calendarType}`)
+      .setLabel("📅 Owner Event Workspace").setStyle(ButtonStyle.Secondary),
+  );
 }
 
 function managerCalendarType(value) {
@@ -1339,7 +1346,10 @@ async function installScheduleManagers(guild) {
 }
 
 function managerPanelPayload(calendarType, guildId) {
-  return require("./ownerCalendarService").home(calendarType, guildId);
+  // The established Schedule Manager is a distinct admin panel from the
+  // member-facing published calendar and the newer owner event workspace.
+  // Keep this stable because startup refresh edits the stored manager message.
+  return { content: managerPanelContent(calendarType), components: managerPanelComponents(calendarType, guildId), allowedMentions: { parse: [] } };
 }
 
 /**
