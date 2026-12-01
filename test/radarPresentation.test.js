@@ -681,9 +681,9 @@ test("informational body timing never writes calendar truth or changes identity,
     const before = store.getDiscovery(s.guild_id, discovery.id);
     const full = cachedSource(before);
     const f = fixture(s.guild_id);
-    await discord.syncRadarChannel(f.client, s.guild_id);
+    await discord.syncRadarChannel(f.client, s.guild_id, { now: new Date("2026-11-24T17:00:00Z") });
     const reference = store.delivery(discovery.id, "radar-channel");
-    await discord.syncRadarChannel(f.client, s.guild_id);
+    await discord.syncRadarChannel(f.client, s.guild_id, { now: new Date("2026-11-24T17:00:00Z") });
     const after = store.getDiscovery(s.guild_id, discovery.id);
     assert.equal(after.category, "Event");
     for (const key of ["id", "review_state", "event_at", "event_date", "calendar_candidate_id", "handoff_result", "correlation_key"]) assert.equal(after[key], before[key], key);

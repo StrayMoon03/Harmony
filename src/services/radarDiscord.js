@@ -13,6 +13,7 @@ const presentation = require("./radarPresentation");
 const { channelView, sourceUrl } = require("./radarChannelPresentation");
 const translation = require("./radarTranslationService");
 const { classifyObservation } = require("./radarClassification");
+const { eligibility } = require("./radarInboxEligibility");
 const deliveries = new Map();
 const handoffs = new Map();
 const entryReview = require("./radarEntryReview").createEntryReview({ syncRadarChannel, removeRadarCard });
@@ -83,12 +84,13 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
       const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId);
       const channel = guild.channels.cache.get(settings.channel_id) || await guild.channels.fetch(settings.channel_id);
       if (!channel?.isTextBased() || !channel.messages?.fetch) throw new Error("Radar destination is unavailable.");
-      // Only ignored cards with an existing delivery are candidates for cleanup.
-      // Do not create delivery rows or repost ignored discoveries.
+      // Inbox eligibility is read-only: past items retain their owner state and
+      // evidence. Remove only existing cards, with the same bounded recovery.
+      const visible = discovery => eligibility(discovery, store.supportingSources(discovery.id), { now }).visible;
       let cleanupFailure = null;
-      const ignored = store.listDiscoveries(guildId).filter(d => d.review_state === "Ignored")
+      const hidden = store.listDiscoveries(guildId).filter(d => !visible(d))
         .map(d => ({ d, ref: store.existingDelivery(d.id, channel.id) })).filter(x => x.ref);
-      for (const { d, ref } of ignored.slice(0, 20)) {
+      for (const { d, ref } of hidden.slice(0, 20)) {
         try { await deleteRadarMessage(channel, client, d, ref); }
         catch (error) { cleanupFailure = deliveryError(error); }
       }
@@ -96,7 +98,7 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
         const sources = store.supportingSources(saved.id);
         const source = presentation.primarySource(saved, sources);
         const discovery = source ? store.saveClassification(guildId, saved.id, classifyObservation(source, { title: source.title, summary: source.summary, metadata: source.metadata, url: source.canonical_url })) : saved;
-        if (discovery.review_state === "Ignored") return null;
+        if (!visible(discovery)) return null;
         const body = payload(discovery, sources, { translationUseful: source ? await translation.useful(source) : false, now });
         const fingerprint = store.hash(body);
         const reference = store.delivery(discovery.id, channel.id);
@@ -111,9 +113,9 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
       let failure = cleanupFailure;
       for (const { discovery, body, fingerprint, reference } of queue.slice(0, 20)) {
         try {
-          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") continue;
+          if (!visible(store.getDiscovery(guildId, discovery.id))) continue;
           const existing = await recoverMessage(channel, client, discovery, reference);
-          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") {
+          if (!visible(store.getDiscovery(guildId, discovery.id))) {
             if (existing?.author?.id === client.user.id) await existing.delete();
             store.deleteDelivery(discovery.id, channel.id); continue;
           }
@@ -123,8 +125,8 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
           const message = existing ? (reference.delivered_hash === fingerprint ? existing : await existing.edit(body)) : await channel.send({
             ...body, nonce: createHash("sha256").update(reference.token).digest("hex").slice(0, 24), enforceNonce: true,
           });
-          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") {
-            // Ignore may have removed the delivery row while a send was in flight.
+          if (!visible(store.getDiscovery(guildId, discovery.id))) {
+            // Ignore or expiry may have removed the delivery row during an in-flight send.
             // Delete the actual returned message, without recreating an inbox delivery.
             if (message.author?.id === client.user.id) {
               try { await message.delete(); } catch (error) {

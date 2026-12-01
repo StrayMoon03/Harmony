@@ -181,7 +181,7 @@ test('Ignore immediately deletes same card, remains absent after restart/sync/so
 });
 
 test('Remove from Radar deletes only its delivery; the created calendar event survives', async () => {
-  const f = fixture(); const b = await edit(f, await open(f), entry), done = (await send(f, b)).body;
+  const f = fixture(); const b = await edit(f, await open(f), { ...entry, date: '2027-01-15' }), done = (await send(f, b)).body;
   assert.equal(f.messages.length, 1); await interact(f, control(done, 'remove')); assert.equal(f.messages.length, 0);
   assert.equal(count(f.target.id), 1); assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).review_state, 'Ignored');
   await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 0);
