@@ -1108,7 +1108,9 @@ test("owner-corrected handoff reaches existing target Schedule Manager inbox wit
   assert.equal(JSON.parse(candidate.source_metadata).allDay, true);
   assert.match(candidate.source_provenance, /straykids\.jype\.com/);
   assert.equal(target.sent.length, 0); // No parallel queue or new panel.
-  assert.ok(panelEdits[0].components[0].toJSON().components.some(c => c.label === "Settings"));
+  assert.match(panelEdits[0].content, /STRAY KIDS SCHEDULE MANAGER/);
+  assert.ok(panelEdits[0].components.flatMap(row => row.toJSON().components)
+    .some(c => c.custom_id === "harmony-manager:owner:open:stray_kids"));
   assert.match(scheduler.managerPanelComponents("stray_kids", target.guild.id)[1].toJSON().components[2].label, /Review Discovered Events \(1\)/);
   const replies = [];
   await scheduler.handleEventSchedulerInteraction({ customId: "harmony-manager:stray_kids:candidate-inbox", guildId: target.guild.id,
