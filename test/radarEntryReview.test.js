@@ -60,6 +60,16 @@ async function edit(f, body, values) {
 const entry = { title: 'SUIATSU — Commemorative Merchandise Online Sales', date: '2026-11-20', time: '13:00', timezone: 'Asia/Tokyo', description: 'Online sales begin for SUIATSU release commemorative merchandise.' };
 test.after(async () => { await translation.whenIdle(); closeDb(); });
 
+test('Schedule Manager Owner Event Workspace opens privately through the preserved manager route', async () => {
+  const f = fixture();
+  const opened = await interact(f, 'harmony-manager:owner:open:stray_kids');
+  assert.ok(opened.body.embeds);
+  assert.match(opened.body.embeds[0].toJSON().title, /STRAY KIDS CALENDAR/);
+  assert.equal(opened.body.flags, 64);
+  assert.ok(components(opened.body).some(button => button.custom_id === 'harmony-manager:owner:add:stray_kids'));
+  assert.equal(f.messages.length, 0, 'opening the workspace sends no public message');
+});
+
 const count = guildId => getDb().prepare('SELECT COUNT(*) n FROM scheduled_events WHERE guild_id=? AND cancelled_at IS NULL').get(guildId).n;
 const send = (f, body) => interact(f, control(body, 'send'));
 
@@ -334,7 +344,7 @@ test('calendar home paging and past view retain all events and their exact timez
   assert.equal(count(f.target.id), 12);
 });
 
-test('Ignore refreshes existing source/target manager panels so Suggestions count cannot remain stale', async () => {
+test('Ignore refreshes existing Schedule Manager references without changing their panel type', async () => {
   const f = fixture(); const refreshed = [];
   for (const guild of [f.guild, f.target]) {
     const channel = { id: 'manager', isTextBased: () => true, messages: { fetch: async () => ({ edit: async body => refreshed.push([guild.id, body]) }) } };
@@ -342,5 +352,10 @@ test('Ignore refreshes existing source/target manager panels so Suggestions coun
   }
   await discord.syncRadarChannel(f.client, f.guild.id); await discord.removeRadarCard(f.client, f.guild.id, f.discovery.id);
   assert.equal(refreshed.length, 2);
-  for (const [, body] of refreshed) assert.ok(components(body).some(c => c.label === 'Radar Suggestions'));
+  for (const [, body] of refreshed) {
+    assert.match(body.content, /STRAY KIDS SCHEDULE MANAGER/);
+    assert.ok(components(body).some(c => c.custom_id === 'harmony-manager:owner:open:stray_kids'));
+    assert.ok(components(body).some(c => c.custom_id === 'harmony-manager:stray_kids:candidate-inbox'));
+    assert.equal(body.embeds, undefined);
+  }
 });
