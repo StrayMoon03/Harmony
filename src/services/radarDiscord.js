@@ -15,7 +15,7 @@ const translation = require("./radarTranslationService");
 const { classifyObservation } = require("./radarClassification");
 const deliveries = new Map();
 const handoffs = new Map();
-const entryReview = require("./radarEntryReview").createEntryReview({ handoff, syncRadarChannel, handoffFeedback });
+const entryReview = require("./radarEntryReview").createEntryReview({ syncRadarChannel, removeRadarCard });
 const EXISTENCE_CHECK_MS = 60 * 60 * 1000;
 function payload(discovery, sources, options = {}) {
   const source = presentation.primarySource(discovery, sources);
@@ -24,7 +24,7 @@ function payload(discovery, sources, options = {}) {
   const controls = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("harmony-radar:ignore:" + discovery.id).setLabel("Ignore").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId("harmony-radar:watch:" + discovery.id).setLabel("Watch for Details").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId("harmony-radar:calendar:" + discovery.id).setLabel("Review / Add to Calendar").setStyle(ButtonStyle.Primary)
+    new ButtonBuilder().setCustomId("harmony-radar:calendar:" + discovery.id).setLabel("Add to Calendar").setStyle(ButtonStyle.Primary)
       .setDisabled(Boolean(discovery.handoff_result) || !sourceUrl(source)),
   );
   if (source && view.needsTranslation && !view.translated) controls.addComponents(
@@ -33,17 +33,18 @@ function payload(discovery, sources, options = {}) {
       .setStyle(ButtonStyle.Secondary).setDisabled(view.language === "Translation pending"));
   const card = channelView(discovery, source, view, currentTranslation, options.now);
   if (card.url) controls.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Original Source").setURL(card.url));
-  const embed = new EmbedBuilder().setTitle(card.title)
-    .setDescription(card.description)
-    .setColor(discovery.review_state === "Watching" ? 0xfee75c : 0x5865f2)
-    .setAuthor({ name: "🔎 RADAR" });
   const suggested = calendarPrefill(discovery, source);
-  embed.addFields({ name: "Calendar timing", value: suggested.date
-    ? presentation.formatDate(suggested.date) + " detected — review required"
-    : "Needs review" + (card.timing.includes("Status: Already published") ? " · This content is already published." : "") });
-  embed.addFields({ name: "Source", value: card.source });
-  if (card.published) embed.addFields({ name: "Published (source/content)", value: card.published });
-  if (card.state) embed.setFooter({ text: card.state });
+  const embed = new EmbedBuilder().setTitle(card.title).setAuthor({ name: "🔎 RADAR" })
+    .setColor(discovery.review_state === "Watching" ? 0xfee75c : 0x5865f2)
+    .addFields({ name: "Date", value: suggested.date ? presentation.formatDate(suggested.date) : "Date needed", inline: true },
+      { name: "Time", value: suggested.time ? `${suggested.time} · ${suggested.timezone || "Time zone not known"}` : discovery.event_date && !discovery.event_at ? "All Day" : "Not known", inline: true },
+      { name: "Category", value: presentation.cardText(discovery.category || "Unknown", 80), inline: true },
+      { name: "Source", value: card.source });
+  if (discovery.handoff_result) {
+    // Keep a successfully handled card until the owner explicitly removes it.
+    controls.components.splice(0, 3);
+    controls.addComponents(new ButtonBuilder().setCustomId("harmony-radar:remove:" + discovery.id).setLabel("Remove from Radar").setStyle(ButtonStyle.Secondary));
+  }
   if (card.url) embed.setURL(card.url);
   return { embeds: [embed], components: [controls], allowedMentions: { parse: [] } };
 }
@@ -62,7 +63,7 @@ async function recoverMessage(channel, client, discovery, reference) {
       // New cards retain immutable identity in their existing controls, without
       // displaying an internal ID. Keep legacy-footer recovery for old cards.
       const controlMatch = message.components?.some(row => row.components?.some(button =>
-        ["ignore", "watch", "calendar", "translate"].some(action =>
+        ["ignore", "watch", "calendar", "translate", "remove"].some(action =>
           (button.customId || button.data?.custom_id || button.custom_id) === `harmony-radar:${action}:${discovery.id}`)));
       if (message.author?.id === client.user.id && (controlMatch || message.embeds?.[0]?.footer?.text === "SKZ Radar #" + discovery.id)) return message;
     }
@@ -82,31 +83,56 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
       const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId);
       const channel = guild.channels.cache.get(settings.channel_id) || await guild.channels.fetch(settings.channel_id);
       if (!channel?.isTextBased() || !channel.messages?.fetch) throw new Error("Radar destination is unavailable.");
+      // Only ignored cards with an existing delivery are candidates for cleanup.
+      // Do not create delivery rows or repost ignored discoveries.
+      let cleanupFailure = null;
+      const ignored = store.listDiscoveries(guildId).filter(d => d.review_state === "Ignored")
+        .map(d => ({ d, ref: store.existingDelivery(d.id, channel.id) })).filter(x => x.ref);
+      for (const { d, ref } of ignored.slice(0, 20)) {
+        try { await deleteRadarMessage(channel, client, d, ref); }
+        catch (error) { cleanupFailure = deliveryError(error); }
+      }
       const queue = (await Promise.all(store.listDiscoveries(guildId).map(async (saved) => {
         const sources = store.supportingSources(saved.id);
         const source = presentation.primarySource(saved, sources);
         const discovery = source ? store.saveClassification(guildId, saved.id, classifyObservation(source, { title: source.title, summary: source.summary, metadata: source.metadata, url: source.canonical_url })) : saved;
+        if (discovery.review_state === "Ignored") return null;
         const body = payload(discovery, sources, { translationUseful: source ? await translation.useful(source) : false, now });
         const fingerprint = store.hash(body);
         const reference = store.delivery(discovery.id, channel.id);
         const changed = reference.delivered_hash !== fingerprint || !reference.message_id;
         return { discovery, body, fingerprint, reference, changed };
-      }))).filter(({ reference, changed }) => changed || !reference.checked_at ||
+      }))).filter(Boolean).filter(({ reference, changed }) => changed || !reference.checked_at ||
         now.getTime() - Date.parse(reference.checked_at) >= EXISTENCE_CHECK_MS)
         // New/edited cards first, then oldest existence checks: a busy room must
         // not permanently starve later cards behind the same first twenty.
         .sort((a, b) => Number(b.discovery.id === priorityDiscoveryId) - Number(a.discovery.id === priorityDiscoveryId) || Number(b.changed) - Number(a.changed) ||
           Date.parse(a.reference.checked_at || a.reference.started_at) - Date.parse(b.reference.checked_at || b.reference.started_at) || a.discovery.id - b.discovery.id);
-      let failure = null;
+      let failure = cleanupFailure;
       for (const { discovery, body, fingerprint, reference } of queue.slice(0, 20)) {
         try {
+          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") continue;
           const existing = await recoverMessage(channel, client, discovery, reference);
+          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") {
+            if (existing?.author?.id === client.user.id) await existing.delete();
+            store.deleteDelivery(discovery.id, channel.id); continue;
+          }
+          if (existing && existing.author?.id !== client.user.id) throw new Error("Saved Radar message belongs to another author.");
           // Restart from the head if a send succeeds but saving its ID crashes.
           if (!existing) store.saveRecoveryProgress(discovery.id, channel.id, null);
           const message = existing ? (reference.delivered_hash === fingerprint ? existing : await existing.edit(body)) : await channel.send({
             ...body, nonce: createHash("sha256").update(reference.token).digest("hex").slice(0, 24), enforceNonce: true,
           });
-          store.saveDelivery(discovery.id, channel.id, message.id, fingerprint, now.toISOString());
+          if (store.getDiscovery(guildId, discovery.id)?.review_state === "Ignored") {
+            // Ignore may have removed the delivery row while a send was in flight.
+            // Delete the actual returned message, without recreating an inbox delivery.
+            if (message.author?.id === client.user.id) {
+              try { await message.delete(); } catch (error) {
+                if (error.code !== 10008) { store.delivery(discovery.id, channel.id); store.saveDelivery(discovery.id, channel.id, message.id, fingerprint, now.toISOString()); throw error; }
+              }
+            }
+            store.deleteDelivery(discovery.id, channel.id);
+          } else store.saveDelivery(discovery.id, channel.id, message.id, fingerprint, now.toISOString());
         } catch (error) { failure = deliveryError(error); }
       }
       store.setDeliveryError(guildId, failure);
@@ -114,6 +140,34 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
   })();
   deliveries.set(guildId, job);
   try { await job; } finally { deliveries.delete(guildId); }
+}
+async function deleteRadarMessage(channel, client, discovery, reference) {
+  const message = await recoverMessage(channel, client, discovery, reference);
+  if (message) {
+    if (message.author?.id !== client.user.id) throw new Error("Saved Radar delivery is not Harmony's message.");
+    try { await message.delete(); } catch (error) { if (error.code !== 10008) throw error; }
+  }
+  store.deleteDelivery(discovery.id, channel.id);
+}
+async function removeRadarCard(client, guildId, discoveryId) {
+  const discovery = store.getDiscovery(guildId, discoveryId), settings = store.getSettings(guildId);
+  if (!discovery || !settings?.enabled) throw new Error("This Radar inbox is unavailable.");
+  store.dismissDiscovery(guildId, discoveryId); // Persist first; never resurrect after deletion failure.
+  const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId);
+  try {
+    const channel = guild.channels.cache.get(settings.channel_id) || await guild.channels.fetch(settings.channel_id);
+    if (!channel?.messages?.fetch) throw new Error("Decision saved. Harmony cannot remove the card until channel access is restored.");
+    const ref = store.existingDelivery(discoveryId, channel.id);
+    if (ref) await deleteRadarMessage(channel, client, discovery, ref);
+  } finally {
+    // Refresh existing panels only, including the cross-server Suggestions count.
+    // A panel outage cannot undo the saved Ignore decision or recreate a card.
+    const targets = new Set([guildId, settings.calendar_guild_id].filter(Boolean));
+    await Promise.allSettled([...targets].map(async id => {
+      const target = client.guilds.cache.get(id) || await client.guilds.fetch(id);
+      await refreshConfiguredScheduleManagers(target);
+    }));
+  }
 }
 function deliveryError(error) {
   if (error.code === 50013 || error.code === 50001) return "Harmony cannot read or post in the Radar destination. Check its channel access.";
@@ -222,7 +276,7 @@ function handoffFeedback(outcome) {
 }
 async function handleRadarInteraction(interaction) {
   if (await entryReview.handle(interaction)) return true;
-  const match = /^harmony-radar:(ignore|watch|calendar|handoff|translate):(\d+)$/.exec(interaction.customId || "");
+  const match = /^harmony-radar:(ignore|watch|calendar|handoff|translate|remove):(\d+)$/.exec(interaction.customId || "");
   if (!match) return false;
   const [, action, rawId] = match;
   const isModal = interaction.isModalSubmit?.();
@@ -239,6 +293,19 @@ async function handleRadarInteraction(interaction) {
       if (isModal || action === "translate" || action === "calendar") await interaction.editReply(content);
       else await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
     } else await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+    return true;
+  }
+  if (discovery.review_state === "Ignored") {
+    const body = { content: "This item was removed from Radar. Its decision is preserved.", flags: MessageFlags.Ephemeral };
+    if (["calendar", "translate", "handoff"].includes(action)) await interaction.editReply(body); else await interaction.followUp(body);
+    return true;
+  }
+  if (action === "ignore" || action === "remove") {
+    if (action === "remove" && !discovery.handoff_result) {
+      await interaction.followUp({ content: "This item has not completed its calendar action.", flags: MessageFlags.Ephemeral }); return true;
+    }
+    try { await removeRadarCard(interaction.client, interaction.guildId, discovery.id); }
+    catch (error) { await interaction.followUp({ content: error.message, flags: MessageFlags.Ephemeral }); }
     return true;
   }
   if (action === "translate") {
@@ -268,7 +335,6 @@ async function handleRadarInteraction(interaction) {
   }
   if (action === "calendar") {
     if (discovery.handoff_result) await interaction.editReply("This discovery has already completed its calendar handoff.");
-    else if (!settings.calendar_guild_id) await interaction.editReply("Configure /harmony-radar calendar-target first. This discovery remains saved.");
     else await entryReview.open(interaction, discovery, capabilities);
     return true;
   }
@@ -286,4 +352,4 @@ async function handleRadarInteraction(interaction) {
   await syncRadarChannel(interaction.client, interaction.guildId);
   return true;
 }
-module.exports = { payload, recoverMessage, syncRadarChannel, calendarModal, handoff, handoffFeedback, handleRadarInteraction };
+module.exports = { entryReview, removeRadarCard, payload, recoverMessage, syncRadarChannel, calendarModal, handoff, handoffFeedback, handleRadarInteraction };

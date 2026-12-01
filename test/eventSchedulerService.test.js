@@ -949,9 +949,9 @@ test("startup refresh updates only already-configured manager panels", async () 
   assert.deepEqual(refreshed.map(({ messageId }) => messageId), beforeIds);
   assert.equal(control.messageCount(), 2);
   const updated = await control.messages.fetch(beforeIds[0]);
-  assert.match(updated.payload.content, /STRAY KIDS SCHEDULE MANAGER/);
+  assert.match(updated.payload.embeds[0].toJSON().title, /STRAY KIDS CALENDAR/);
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
-    .some((button) => button.custom_id === "harmony-manager:stray_kids:discovery-check"));
+    .some((button) => button.custom_id === "harmony-manager:owner:settings:stray_kids"));
 });
 
 test("startup refresh does not create panels for an unconfigured manager", async () => {

@@ -191,6 +191,17 @@ function saveHandoff(guildId, id, result) {
       candidate ? record.proposed_event_timezone : record.event_timezone,
       new Date().toISOString(), guildId, id);
 }
+function dismissDiscovery(guildId, id) {
+  // Inbox dismissal preserves evidence and any completed calendar relationship.
+  getDb().prepare("UPDATE radar_discoveries SET review_state='Ignored', updated_at=? WHERE guild_id=? AND id=?")
+    .run(new Date().toISOString(), guildId, id);
+}
+function existingDelivery(discoveryId, channelId) {
+  return getDb().prepare("SELECT * FROM radar_deliveries WHERE discovery_id=? AND channel_id=?").get(discoveryId, channelId) || null;
+}
+function deleteDelivery(discoveryId, channelId) {
+  getDb().prepare("DELETE FROM radar_deliveries WHERE discovery_id=? AND channel_id=?").run(discoveryId, channelId);
+}
 function delivery(discoveryId, channelId) {
   getDb().prepare(`INSERT INTO radar_deliveries(discovery_id,channel_id,token,started_at) VALUES(?,?,?,?)
     ON CONFLICT(discovery_id,channel_id) DO NOTHING`)
@@ -212,7 +223,7 @@ function saveDelivery(discoveryId, channelId, messageId, contentHash, checkedAt 
     .run(messageId, contentHash, checkedAt, discoveryId, channelId);
 }
 module.exports = {
-  CATEGORIES, hash, getSettings, listSettings, saveSettings, setEnabled, setDeliveryError,
+  CATEGORIES, dismissDiscovery, existingDelivery, deleteDelivery, hash, getSettings, listSettings, saveSettings, setEnabled, setDeliveryError,
   setCalendarTarget, ensureSources, listSources, updateSource, getDiscovery, listDiscoveries, supportingSources,
   watchedItems, knownItems, setReviewState, ingest, saveClassification, reserveHandoff, calendarEvent, saveHandoff, delivery, saveDelivery, resetDeletedDelivery, saveRecoveryProgress,
 };

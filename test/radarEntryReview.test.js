@@ -8,13 +8,14 @@ const store = require('../src/stores/radarStore');
 const calendar = require('../src/stores/eventSchedulerStore');
 const discord = require('../src/services/radarDiscord');
 const scheduler = require('../src/services/eventSchedulerService');
+const owner = require('../src/services/ownerCalendarService');
 const translation = require('../src/services/radarTranslationService');
 const { getDb, closeDb } = require('../src/db/sqlite');
 function fixture(patch = {}, provider = 'sony-info') {
   const guildId = randomUUID(), targetId = randomUUID(), messages = [];
   const member = { permissions: { has: () => true } };
   const channel = { id: 'radar', isTextBased: () => true, messages: { fetch: async query => query.message ? messages.find(m => m.id === query.message) : new Map() },
-    send: async body => { const m = { id: String(messages.length + 1), author: { id: 'bot' }, body, edit: async body => { m.body = body; return m; } }; messages.push(m); return m; } };
+    send: async body => { const m = { id: String(messages.length + 1), author: { id: 'bot' }, body, edit: async body => { m.body = body; return m; }, delete: async () => { messages.splice(messages.indexOf(m), 1); } }; messages.push(m); return m; } };
   const guild = { id: guildId, ownerId: 'owner', members: { fetch: async () => member }, channels: { cache: new Map([['radar', channel]]) } };
   const target = { id: targetId, ownerId: 'owner', members: { fetch: async () => member }, channels: { cache: new Map(), fetch: async () => null } };
   const client = { user: { id: 'bot' }, guilds: { cache: new Map([[guildId, guild], [targetId, target]]) } };
@@ -28,7 +29,7 @@ function fixture(patch = {}, provider = 'sony-info') {
 }
 const components = body => body.components.flatMap(row => row.toJSON().components);
 const control = (body, action) => components(body).find(c => c.custom_id?.includes(':' + action + ':')).custom_id;
-const fields = body => Object.fromEntries(body.embeds[1].toJSON().fields.map(f => [f.name, f.value]));
+const fields = body => Object.fromEntries(body.embeds[0].toJSON().fields.map(f => [f.name, f.value]));
 async function interact(f, customId, extra = {}) {
   const calls = [];
   const i = { customId, guildId: f.guild.id, guild: f.guild, client: f.client, channelId: extra.channelId || 'radar',
@@ -38,14 +39,14 @@ async function interact(f, customId, extra = {}) {
     deferReply: async () => { i.deferred = true; }, deferUpdate: async () => { i.deferred = true; },
     editReply: async p => calls.push(p), update: async p => calls.push(p), reply: async p => calls.push(p),
     followUp: async p => calls.push(p), showModal: async p => { i.modal = p; } };
-  await discord.handleRadarInteraction(i);
+  if (customId.startsWith('harmony-manager:owner:')) await owner.handle(i); else await discord.handleRadarInteraction(i);
   for (const p of calls.filter(p => typeof p === 'object' && p.embeds)) {
     assert.ok(p.embeds.reduce((n, e) => n + e.length, 0) <= 6000);
     assert.ok(p.components.length <= 5);
     for (const row of p.components) assert.ok(row.toJSON().components.length <= 5);
     for (const c of components(p)) {
       assert.ok((c.custom_id || '').length <= 100);
-      if (c.custom_id) assert.ok(c.custom_id.startsWith('harmony-radar:'), 'existing interactionCreate gateway must route every review action');
+      if (c.custom_id) assert.ok(/^harmony-(radar|manager|room-links):/.test(c.custom_id), 'existing interactionCreate gateway must route every review action');
     }
   }
   return { body: calls.at(-1), calls, modal: i.modal };
@@ -59,165 +60,287 @@ async function edit(f, body, values) {
 const entry = { title: 'SUIATSU — Commemorative Merchandise Online Sales', date: '2026-11-20', time: '13:00', timezone: 'Asia/Tokyo', description: 'Online sales begin for SUIATSU release commemorative merchandise.' };
 test.after(async () => { await translation.whenIdle(); closeDb(); });
 
-test('private review shows stored source, bounded longer preview, image, publisher and separate publication without requests or candidates', async t => {
-  const f = fixture(); t.mock.method(globalThis, 'fetch', () => assert.fail('No provider/fetch on opening review'));
+const count = guildId => getDb().prepare('SELECT COUNT(*) n FROM scheduled_events WHERE guild_id=? AND cancelled_at IS NULL').get(guildId).n;
+const send = (f, body) => interact(f, control(body, 'send'));
+
+test('compact Radar has only title, date, time, category and source; no article, technical metadata or render requests', t => {
+  const f = fixture(); t.mock.method(globalThis, 'fetch', () => assert.fail('No external call on rendering'));
+  const source = store.supportingSources(f.discovery.id), before = JSON.stringify(source);
+  const body = discord.payload(f.discovery, source), e = body.embeds[0].toJSON();
+  assert.deepEqual(e.fields.map(f => f.name), ['Date', 'Time', 'Category', 'Source']);
+  assert.equal(e.description, undefined); assert.equal(e.footer, undefined);
+  assert.equal(e.fields[0].value, 'Date needed'); assert.equal(e.fields[1].value, 'Not known');
+  assert.equal(components(body).find(b => b.label === 'Original Source').url, f.item.url);
+  assert.equal(JSON.stringify(store.supportingSources(f.discovery.id)), before);
+  assert.ok(body.embeds[0].length < 800);
+});
+
+test('destination chooser defaults to Youtiful STAY, exposes Harmony and explicitly names final action', async () => {
+  const f = fixture(); const body = await open(f), cs = components(body);
+  const options = cs.find(c => c.custom_id?.includes(':destination:')).options;
+  assert.deepEqual(options.map(o => [o.label, o.default]), [['Youtiful STAY Calendar', true], ['Harmony Server Calendar', false]]);
+  assert.ok(cs.some(c => c.label === 'Add to Youtiful STAY Calendar'));
+  const harmony = (await interact(f, control(body, 'destination'), { values: ['harmony'] })).body;
+  assert.ok(components(harmony).some(c => c.label === 'Add to Harmony Server Calendar'));
+});
+
+test('opening, editing, refreshing and reopening a draft never creates events, receipts or translations', async t => {
+  const f = fixture(); t.mock.method(globalThis, 'fetch', () => assert.fail('No translation on open'));
   const before = store.supportingSources(f.discovery.id);
-  const body = await open(f), context = body.embeds[0].toJSON();
-  assert.equal(context.title, f.item.title);
-  assert.ok(context.description.length > 360 && context.description.length < 1600);
-  assert.equal(context.image.url, f.item.metadata.images[0]);
-  assert.equal(context.fields[0].value, 'Sony Music Japan'); assert.equal(context.fields[1].value, 'November 20, 2026');
-  assert.equal(fields(body).Date, 'Needs entry'); assert.equal(fields(body).Time, 'Date only (no time)');
-  assert.equal(fields(body).Type, 'Shopping / Pop-Up');
+  let body = await open(f); body = await edit(f, body, entry);
+  assert.equal(fields((await open(f))).Title, entry.title);
+  assert.equal(fields((await interact(f, components(body).find(c => c.custom_id?.includes(':type:')).custom_id, { values: ['content'] })).body).Title, entry.title);
+  assert.equal(count(f.target.id), 0); assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
   assert.deepEqual(store.supportingSources(f.discovery.id), before);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
-  assert.equal(getDb().prepare('SELECT COUNT(*) n FROM scheduled_events').get().n, 0);
 });
 
-test('YouTube review derives only a trusted thumbnail and labels published content without prefilling its publication date', async () => {
-  const f = fixture({ title: 'I.N NO RETURN', summary: 'The video is available on the official channel.', url: 'https://www.youtube.com/watch?v=ABCDEFGHIJK', metadata: {} }, 'youtube-uploads');
-  const body = await open(f), context = body.embeds[0].toJSON();
-  assert.equal(context.image.url, 'https://i.ytimg.com/vi/ABCDEFGHIJK/hqdefault.jpg');
-  assert.match(context.footer.text, /Already published/); assert.equal(fields(body).Date, 'Needs entry');
-  const missing = fixture({ metadata: { images: ['javascript:bad', 'https://localhost/image'] } });
-  assert.equal((await open(missing)).embeds[0].toJSON().image, undefined);
-});
-
-test('complete prefill is allowed, partial dates and unknown timezone/time stay blank', async () => {
+test('complete official date/time preserves original timezone; publication and ambiguous partial dates do not prefill', async () => {
   const f = fixture({ title: 'Release', summary: 'Release: January 15, 2027 at 20:00 KST.' });
-  const body = await open(f);
-  assert.equal(fields(body).Date, '2027-01-15'); assert.equal(fields(body).Time, '20:00'); assert.equal(fields(body).Timezone, 'Asia/Seoul');
-  for (const summary of ['Release: 2026.', 'Release: 2026-11.', 'Details soon.', 'Release: January 15, 2027 at 20:00.']) {
-    const unknown = fixture({ title: 'Release', summary });
-    const b = await open(unknown); assert.equal(fields(b).Time, 'Date only (no time)'); assert.equal(fields(b).Timezone, 'Not set');
-    if (!summary.includes('January')) assert.equal(fields(b).Date, 'Needs entry');
+  const b = await open(f); assert.equal(fields(b).Date, 'Jan 15, 2027'); assert.equal(fields(b).Time, '20:00 · Asia/Seoul');
+  for (const summary of ['Details soon.', 'Published November 20, 2026.', 'Release: 2026.', 'Release: 2026-11.', 'Release: January 15, 2027. Event date: December 20, 2026.']) {
+    const f = fixture({ title: 'Details', summary }); const b = await open(f);
+    assert.equal(fields(b).Date, 'Date needed');
   }
 });
 
-test('owner edits every field, type uses scheduler options, and refresh/reopening/source changes preserve the private draft', async () => {
-  const f = fixture(); let body = await open(f);
-  body = await edit(f, body, entry);
-  for (const [field, name] of [['title', 'Title'], ['date', 'Date'], ['time', 'Time'], ['timezone', 'Timezone'], ['description', 'Description / notes']]) assert.equal(fields(body)[name], entry[field]);
-  const options = components(body).find(c => c.type === 3).options;
-  assert.deepEqual(options.map(o => o.value), scheduler.CALENDAR_CATEGORIES);
+test('final explicit Add creates a real calendar event and resolved receipt atomically; no second approval or public message', async () => {
+  const f = fixture(); let body = await edit(f, await open(f), entry);
   body = (await interact(f, control(body, 'type'), { values: ['shopping'] })).body;
-  const original = fields(body);
-  body = (await interact(f, control(body, 'refresh'))).body; assert.deepEqual(fields(body), original);
-  store.ingest(f.source, { ...f.item, title: 'Changed source title', summary: 'Changed source text' }, { category: 'Unknown', confidence: 'uncertain', eligibility: 'Unknown', members: [], reason: 'Review' });
-  assert.deepEqual(fields(await open(f)), original);
+  const source = store.supportingSources(f.discovery.id);
+  const result = (await send(f, body)).body;
+  assert.match(result.embeds[0].toJSON().title, /Added to Youtiful STAY Calendar/);
+  const d = store.getDiscovery(f.guild.id, f.discovery.id), outcome = JSON.parse(d.handoff_result);
+  const e = calendar.getEvent(f.target.id, outcome.record.id);
+  assert.equal(e.title, entry.title); assert.equal(e.event_date, entry.date); assert.equal(e.event_at, '2026-11-20T04:00:00.000Z');
+  assert.equal(e.event_timezone, 'Asia/Tokyo'); assert.equal(e.all_day, 0); assert.equal(e.category, 'shopping'); assert.equal(e.link, f.item.url);
+  assert.equal(e.discord_event_id, null); assert.equal(count(f.target.id), 1); assert.equal(d.review_state, 'Resolved');
+  const receipts = calendar.listCalendarCandidates(f.target.id); assert.equal(receipts.length, 1); assert.equal(receipts[0].status, 'added');
+  assert.match(receipts[0].source_provenance, /Sony|sony/); assert.deepEqual(store.supportingSources(f.discovery.id), source);
+  for (const label of ['View Calendar Event', 'Edit Event', 'Remove from Radar']) assert.ok(components(result).some(c => c.label === label));
 });
 
-test('explicit cached/coalesced translation updates same review without overwriting manually entered calendar values', async t => {
-  const f = fixture(); let requests = 0;
-  const worker = translation.createTranslationService({ provider: () => ({ id: 'azure', available: true, translate: async () => { requests++; return { title: 'Merchandise sales announced', summary: 'The announcement describes online merchandise sales.', language: 'ja' }; } }), detector: async () => 'jpn' });
-  for (const name of ['request', 'current', 'useful']) t.mock.method(translation, name, worker[name]);
-  let body = await open(f); assert.equal(requests, 0); body = await edit(f, body, entry);
-  const values = fields(body), id = control(body, 'translate');
-  const results = await Promise.all([interact(f, id), interact(f, id)]);
-  assert.equal(requests, 1);
-  for (const r of results) { assert.equal(r.body.embeds[0].toJSON().title, 'Merchandise sales announced'); assert.deepEqual(fields(r.body), values); }
-  await interact(f, id); assert.equal(requests, 1);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
+test('date-only final submission needs no timezone or invented instant', async () => {
+  const f = fixture(); const body = await edit(f, await open(f), { ...entry, time: '', timezone: '' });
+  await send(f, body); const e = JSON.parse(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result).record;
+  assert.equal(e.event_at, null); assert.equal(e.event_timezone, null); assert.equal(e.all_day, 1);
 });
 
-test('send enters existing review with exact owner title/notes/category/timing, requires approval, and replay cannot rewrite or duplicate it', async () => {
-  const f = fixture(); let body = await edit(f, await open(f), entry);
-  const sendId = control(body, 'send');
-  body = (await interact(f, sendId)).body;
-  assert.equal(body.embeds[1].toJSON().title, 'Sent to Calendar Review');
-  let rows = calendar.listCalendarCandidates(f.target.id); assert.equal(rows.length, 1);
-  const c = rows[0]; assert.equal(c.title, entry.title); assert.equal(c.submitted_note, entry.description);
-  assert.equal(c.proposed_event_at, '2026-11-20T04:00:00.000Z'); assert.equal(c.proposed_event_timezone, 'Asia/Tokyo');
-  assert.equal(JSON.parse(c.source_metadata).calendarCategory, 'shopping'); assert.equal(c.status, 'open');
-  assert.match(scheduler.candidateReviewPayload(c, []).content, /Type: Shopping \/ Pop-Up/);
-  assert.equal(getDb().prepare('SELECT COUNT(*) n FROM scheduled_events WHERE guild_id=?').get(f.target.id).n, 0);
-  await interact(f, sendId); assert.equal(calendar.listCalendarCandidates(f.target.id).length, 1);
-  assert.deepEqual(calendar.getCalendarCandidate(f.target.id, c.id), c);
-  assert.equal(store.supportingSources(f.discovery.id)[0].title, f.item.title);
-  assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).title, f.item.title);
-  // Existing explicit Schedule Manager approval remains the only publication.
-  await scheduler.handleEventSchedulerInteraction({ customId: `harmony-manager:candidate:addmodal:${c.id}:tz:Asia%2FTokyo`, guildId: f.target.id, client: f.client,
-    memberPermissions: { has: () => true }, user: { id: 'owner' }, isButton: () => false, isModalSubmit: () => true,
-    fields: { getTextInputValue: key => ({ title: entry.title, 'event-date': entry.date, 'event-time': entry.time, description: entry.description })[key] || '' }, reply: async () => {} });
-  const decided = calendar.getCalendarCandidate(f.target.id, c.id), event = calendar.getEvent(f.target.id, decided.calendar_event_id);
-  assert.equal(event.category, 'shopping'); assert.equal(event.event_at, c.proposed_event_at);
+test('owner correction overrides prefill; exact time requires zone; missing date and invalid local DST time are rejected', async () => {
+  const f = fixture({ title: 'Release', summary: 'Release: January 15, 2027 at 20:00 KST.' });
+  let b = await edit(f, await open(f), { ...entry, date: '', time: '', timezone: '' });
+  assert.match((await send(f, b)).body.content, /complete date/);
+  b = await edit(f, b, { ...entry, timezone: '' }); assert.match((await send(f, b)).body.content, /requires a timezone/);
+  b = await edit(f, b, { ...entry, date: '2027-03-14', time: '02:30', timezone: 'America/New_York' });
+  assert.match((await send(f, b)).body.embeds[0].toJSON().footer.text, /does not exist/);
+  assert.equal(count(f.target.id), 0);
+  b = await edit(f, b, entry); await send(f, b);
+  assert.equal(JSON.parse(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result).record.event_date, entry.date);
 });
 
-test('missing date and timezone prevent final send, while a date-only entry remains date-only', async () => {
-  const f = fixture(); let body = await open(f);
-  assert.match((await interact(f, control(body, 'send'))).body.content, /complete calendar date/);
-  body = await edit(f, body, { ...entry, timezone: '' });
-  assert.match((await interact(f, control(body, 'send'))).body.content, /requires a timezone/);
-  body = await edit(f, body, { ...entry, time: '', timezone: '' });
-  await interact(f, control(body, 'send'));
-  const c = calendar.listCalendarCandidates(f.target.id)[0];
-  assert.equal(c.proposed_event_at, null); assert.equal(c.proposed_event_timezone, null); assert.equal(JSON.parse(c.source_metadata).allDay, true);
-});
-
-test('actor, permissions, channel, modal revision and expiration are checked server-side; cancel creates nothing', async t => {
-  const f = fixture(); const body = await open(f), editId = control(body, 'edit');
-  assert.match((await interact(f, editId, { actor: 'other' })).body.content, /access changed/);
-  assert.match((await interact(f, editId, { actor: 'other', deny: true })).body.content, /access changed/);
-  assert.match((await interact(f, editId, { channelId: 'wrong' })).body.content, /access changed/);
-  const modal = (await interact(f, editId)).modal.toJSON();
-  const changed = (await interact(f, control(body, 'type'), { values: ['other'] })).body;
-  assert.match((await interact(f, modal.custom_id, { modal: true, fields: entry })).body.content, /entry changed/);
-  const nonOwner = fixture(); const admin = (await interact(nonOwner, 'harmony-radar:calendar:' + nonOwner.discovery.id, { actor: 'admin' })).body;
-  assert.ok(!components(admin).some(c => c.custom_id?.includes(':translate:')));
-  await interact(f, control(changed, 'cancel')); assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
-  const exp = fixture(); const b = await open(exp), now = Date.now(); t.mock.method(Date, 'now', () => now + 31 * 60000);
-  assert.match((await interact(exp, control(b, 'send'))).body.content, /expired/);
-});
-
-test('an independently completed handoff shows actual canonical values rather than rewriting or claiming a stale draft', async () => {
+test('repeated/concurrent/stale final submissions and restart reuse the same event and original destination', async () => {
   const f = fixture(); const body = await edit(f, await open(f), entry);
-  const outcome = await discord.handoff(f.client, f.guild.id, f.discovery.id, 'owner', { ...entry, title: 'Canonical existing entry', date: '2026-12-01', description: 'Previously confirmed notes', time: '', timezone: '', category: 'other' });
-  const before = calendar.getCalendarCandidate(f.target.id, outcome.record.id);
-  const sent = (await interact(f, control(body, 'send'))).body;
-  assert.equal(fields(sent).Title, 'Canonical existing entry'); assert.equal(fields(sent).Date, '2026-12-01');
-  assert.equal(fields(sent)['Description / notes'], 'Previously confirmed notes');
-  assert.deepEqual(calendar.getCalendarCandidate(f.target.id, before.id), before);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 1);
+  await Promise.all([send(f, body), send(f, body)]); assert.equal(count(f.target.id), 1);
+  closeDb();
+  const result = await owner.publish(f.client, f.guild.id, 'owner', { ...entry, sourceUrl: f.item.url, date: '2028-01-01' }, 'harmony', f.guild.id, f.discovery.id);
+  assert.equal(result.record.event_date, entry.date); assert.equal(result.guildId, f.target.id);
+  assert.equal(count(f.target.id), 1); assert.equal(count(f.guild.id), 0);
 });
 
-test('failed/ambiguous handoff preserves a frozen retry through existing durable handoff state', async t => {
-  const f = fixture(); let body = await edit(f, await open(f), entry);
-  const save = t.mock.method(store, 'saveHandoff', () => { throw new Error('Ack persistence failure'); });
-  const failed = await interact(f, control(body, 'send')); body = failed.body; save.mock.restore();
-  assert.match(body.embeds[1].toJSON().footer.text, /Ack persistence failure/);
-  assert.ok(components(body).find(c => c.custom_id?.includes(':edit:')).disabled);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 1);
-  const retry = await interact(f, control(body, 'send'));
-  assert.equal(retry.body.embeds[1].toJSON().title, 'Sent to Calendar Review');
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 1);
+test('transaction failure rolls back receipt/event/Radar result together and retry resumes frozen exact values', async t => {
+  const f = fixture(); const body = await edit(f, await open(f), entry);
+  const save = store.saveHandoff;
+  const mock = t.mock.method(store, 'saveHandoff', () => { throw new Error('simulated write failure'); });
+  const failed = (await send(f, body)).body;
+  assert.match(failed.embeds[0].toJSON().footer.text, /simulated write failure/);
+  assert.equal(count(f.target.id), 0); assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
+  assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result, null);
+  assert.ok(store.getDiscovery(f.guild.id, f.discovery.id).handoff_request);
+  mock.mock.restore(); assert.equal(store.saveHandoff, save);
+  await send(f, failed); assert.equal(count(f.target.id), 1);
 });
 
-test('revoked admin access and forged translation control are rejected for the same private draft', async () => {
-  const f = fixture(); const body = (await interact(f, 'harmony-radar:calendar:' + f.discovery.id, { actor: 'admin' })).body;
-  assert.match((await interact(f, control(body, 'refresh'), { actor: 'admin', deny: true })).body.content, /access changed/);
-  const fakeTranslate = control(body, 'refresh').replace(':refresh:', ':translate:');
-  assert.match((await interact(f, fakeTranslate, { actor: 'admin' })).body.content, /Only the Harmony server owner/);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
+test('Harmony destination uses its existing community calendar only and leaves existing events intact', async () => {
+  const f = fixture(); const old = calendar.createCalendarEvent({ guildId: f.target.id, calendarType: 'stray_kids', title: 'Keep me', eventDate: '2026-12-01', allDay: true, category: 'content', createdBy: 'owner' });
+  const before = calendar.getEvent(f.target.id, old);
+  let b = await edit(f, await open(f), entry); b = (await interact(f, control(b, 'destination'), { values: ['harmony'] })).body;
+  const done = (await send(f, b)).body;
+  assert.match(done.embeds[0].toJSON().title, /Harmony Server Calendar/);
+  const result = JSON.parse(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result);
+  assert.equal(result.guildId, f.guild.id); assert.equal(result.record.calendar_type, 'community');
+  assert.deepEqual(calendar.getEvent(f.target.id, old), before);
 });
 
-test('Radar inbox is a compact inbox rather than a calendar form, with existing source/actions intact', () => {
-  const f = fixture(); const body = discord.payload(f.discovery, store.supportingSources(f.discovery.id));
-  const embed = body.embeds[0].toJSON();
-  assert.equal(embed.title, f.item.title); assert.ok(embed.description.length < 520);
-  assert.equal(embed.image, undefined);
-  assert.equal(embed.fields.find(field => field.name === 'Calendar timing').value, 'Needs review');
-  assert.ok(components(body).some(c => c.label === 'Review / Add to Calendar'));
-  assert.ok(components(body).some(c => c.label === 'Ignore')); assert.ok(components(body).some(c => c.label === 'Watch for Details'));
-  assert.ok(components(body).some(c => c.label === 'Original Source' && c.url === f.item.url));
-  assert.doesNotMatch(JSON.stringify(embed), /Date means:|Time: Not announced|Status: No calendar|SKZ Radar #|source_metadata/);
+test('Ignore immediately deletes same card, remains absent after restart/sync/source edit; Watch remains visible', async () => {
+  const f = fixture(); await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 1);
+  await interact(f, 'harmony-radar:watch:' + f.discovery.id); assert.equal(f.messages.length, 1);
+  await interact(f, 'harmony-radar:ignore:' + f.discovery.id); assert.equal(f.messages.length, 0);
+  closeDb(); await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 0);
+  store.ingest(f.source, { ...f.item, summary: 'Updated content' }, { category: 'Unknown', confidence: 'uncertain', eligibility: 'Unknown' });
+  await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 0);
+  await interact(f, 'harmony-radar:watch:' + f.discovery.id); assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).review_state, 'Ignored');
 });
 
-test('review translation failure leaves the draft editable and preserves owner values without a candidate', async t => {
-  const f = fixture(); let body = await edit(f, await open(f), entry); const before = fields(body);
-  t.mock.method(translation, 'request', async () => ({ status: 'failed', error: 'translator_free_quota_exhausted' }));
-  body = (await interact(f, control(body, 'translate'))).body;
-  assert.match(body.embeds[1].toJSON().footer.text, /Free translation allowance exhausted/);
-  assert.deepEqual(fields(body), before);
-  assert.equal(components(body).find(c => c.custom_id?.includes(':edit:')).disabled, false);
-  assert.equal(calendar.listCalendarCandidates(f.target.id).length, 0);
+test('Remove from Radar deletes only its delivery; the created calendar event survives', async () => {
+  const f = fixture(); const b = await edit(f, await open(f), entry), done = (await send(f, b)).body;
+  assert.equal(f.messages.length, 1); await interact(f, control(done, 'remove')); assert.equal(f.messages.length, 0);
+  assert.equal(count(f.target.id), 1); assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).review_state, 'Ignored');
+  await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 0);
+});
+
+test('manual + Add Event works without Radar, shares editor, exact duplicate final submission reuses event', async () => {
+  const f = fixture(); store.setEnabled(f.guild.id, false);
+  const b = (await interact(f, 'harmony-manager:owner:add:stray_kids')).body;
+  assert.equal(fields(b).Date, 'Date needed');
+  const edited = await edit(f, b, { ...entry, time: '', timezone: '' });
+  const done = (await send(f, edited)).body; assert.match(done.embeds[0].toJSON().title, /Added to/);
+  assert.equal(count(f.guild.id), 1); assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result, null);
+  const again = (await interact(f, 'harmony-manager:owner:add:stray_kids')).body;
+  await send(f, await edit(f, again, { ...entry, time: '', timezone: '' })); assert.equal(count(f.guild.id), 1);
+});
+
+test('manual optional source/notes, category and destination persist without requiring an announcement', async () => {
+  const f = fixture(); let b = (await interact(f, 'harmony-manager:owner:add:community')).body;
+  b = await edit(f, b, entry);
+  const modal = (await interact(f, control(b, 'source'))).modal.toJSON();
+  b = (await interact(f, modal.custom_id, { modal: true, fields: { sourceUrl: 'https://example.org/official', description: 'Owner note' } })).body;
+  await send(f, b); const e = calendar.listCalendarEvents(f.guild.id, 'community', '2026-01-01', '2027-01-01')[0];
+  assert.equal(e.link, 'https://example.org/official'); assert.equal(e.description, 'Owner note'); assert.equal(e.event_timezone, 'Asia/Tokyo');
+});
+
+test('server-side checks reject cross-actor/channel, stale modal and revoked destination access', async () => {
+  const f = fixture(); let b = await open(f);
+  const modal = (await interact(f, control(b, 'edit'))).modal.toJSON();
+  b = (await interact(f, control(b, 'type'), { values: ['content'] })).body;
+  assert.match((await interact(f, modal.custom_id, { modal: true, fields: entry })).body.content, /entry changed/);
+  assert.match((await interact(f, control(b, 'edit'), { actor: 'another' })).body.content, /expired/);
+  assert.match((await interact(f, control(b, 'edit'), { channelId: 'other' })).body.content, /expired/);
+  b = await edit(f, b, entry);
+  f.target.members.fetch = async () => ({ permissions: { has: () => false } }); f.target.ownerId = 'other';
+  assert.match((await send(f, b)).body.embeds[0].toJSON().footer.text, /Admin access/); assert.equal(count(f.target.id), 0);
+});
+
+test('cancel/expired editor cannot create anything; legacy open candidates retain the old Settings approval workflow', async t => {
+  const f = fixture(); let b = await open(f); await interact(f, control(b, 'cancel'));
+  assert.match((await send(f, b)).body.content, /expired/); assert.equal(count(f.target.id), 0);
+  const outcome = await discord.handoff(f.client, f.guild.id, f.discovery.id, 'owner', entry);
+  assert.equal(outcome.kind, 'candidate'); assert.equal(outcome.record.status, 'open');
+  const settings = (await interact(f, 'harmony-manager:owner:settings:stray_kids')).body;
+  assert.ok(components(settings).some(c => /Review Discovered Events/.test(c.label)));
+});
+
+test('calendar home prioritizes Today/Tomorrow/Upcoming, paginates, and same Radar rows supply Suggestions count', () => {
+  const f = fixture();
+  for (const [date, title] of [['2026-12-01', 'Today show'], ['2026-12-02', 'Tomorrow show'], ['2026-12-03', 'Later show']])
+    calendar.createCalendarEvent({ guildId: f.target.id, calendarType: 'stray_kids', title, eventDate: date, allDay: true, category: 'content', createdBy: 'owner' });
+  const before = store.listDiscoveries(f.guild.id);
+  const b = owner.home('stray_kids', f.target.id, { now: new Date('2026-12-01T17:00:00Z') });
+  assert.match(b.embeds[0].toJSON().description, /TODAY[\s\S]*Today show[\s\S]*TOMORROW[\s\S]*Tomorrow show[\s\S]*UPCOMING[\s\S]*Later show/);
+  assert.ok(components(b).some(c => c.label === 'Radar Suggestions (1)'));
+  assert.deepEqual(store.listDiscoveries(f.guild.id), before);
+  store.dismissDiscovery(f.guild.id, f.discovery.id);
+  assert.ok(components(owner.home('stray_kids', f.target.id)).some(c => c.label === 'Radar Suggestions'));
+});
+
+test('translation is explicit only, cache service reused, same Radar message updates and owner edits do not change', async t => {
+  const f = fixture(); let b = await edit(f, await open(f), entry); await discord.syncRadarChannel(f.client, f.guild.id);
+  let calls = 0; const saved = store.supportingSources(f.discovery.id);
+  t.mock.method(translation, 'request', async () => { calls++; return { status: 'ready' }; });
+  t.mock.method(translation, 'current', () => ({ status: 'ready', translated_title: 'English translated title', translated_summary: 'English summary' }));
+  const before = fields(b); b = (await interact(f, control(b, 'translate'))).body;
+  assert.equal(calls, 1); assert.deepEqual(fields(b), before);
+  assert.equal(f.messages.length, 1); assert.equal(f.messages[0].body.embeds[0].toJSON().title, 'English translated title');
+  assert.deepEqual(store.supportingSources(f.discovery.id), saved);
+});
+
+test('created event can be viewed, edited safely and explicitly deleted using existing scheduler cancellation', async () => {
+  const f = fixture(); const done = (await send(f, await edit(f, await open(f), entry))).body;
+  const view = components(done).find(c => c.label === 'View Calendar Event').custom_id;
+  const viewed = (await interact(f, view)).body; assert.equal(viewed.embeds[0].toJSON().title, entry.title);
+  const editId = components(done).find(c => c.label === 'Edit Event').custom_id;
+  const editor = (await interact(f, editId)).body;
+  const edited = await edit(f, editor, { ...entry, title: 'Owner correction', time: '', timezone: '' });
+  const updated = (await send(f, edited)).body; assert.match(updated.embeds[0].toJSON().title, /Updated/);
+  const e = calendar.listCalendarEvents(f.target.id, 'stray_kids', '2026-01-01', '2027-01-01')[0]; assert.equal(e.title, 'Owner correction'); assert.equal(e.event_at, null);
+  const deletion = components(owner.eventPayload(e)).find(c => c.label === 'Delete Event').custom_id;
+  const confirmation = (await interact(f, deletion)).body;
+  await interact(f, components(confirmation)[0].custom_id); assert.equal(count(f.target.id), 0);
+});
+
+test('Ignore during an in-flight send removes the returned card and cannot recreate its delivery', async () => {
+  const f = fixture(); const channel = f.guild.channels.cache.get('radar'), originalSend = channel.send;
+  let release, entered; const started = new Promise(resolve => { entered = resolve; });
+  channel.send = async body => { entered(); await new Promise(resolve => { release = resolve; }); return originalSend(body); };
+  const sync = discord.syncRadarChannel(f.client, f.guild.id); await started;
+  await discord.removeRadarCard(f.client, f.guild.id, f.discovery.id);
+  release(); await sync;
+  assert.equal(f.messages.length, 0); assert.equal(store.existingDelivery(f.discovery.id, 'radar'), null);
+  await discord.syncRadarChannel(f.client, f.guild.id); assert.equal(f.messages.length, 0);
+});
+
+test('Discord deletion failure preserves Ignore and retries deletion without blocking other inbox deliveries', async () => {
+  const f = fixture(); await discord.syncRadarChannel(f.client, f.guild.id);
+  const message = f.messages[0], originalDelete = message.delete;
+  message.delete = async () => { throw Object.assign(new Error('Missing permission'), { code: 50013 }); };
+  await assert.rejects(discord.removeRadarCard(f.client, f.guild.id, f.discovery.id));
+  assert.equal(store.getDiscovery(f.guild.id, f.discovery.id).review_state, 'Ignored');
+  const second = store.ingest(f.source, { ...f.item, id: 'second', url: 'https://example.org/second' }, { category: 'Unknown', confidence: 'uncertain', eligibility: 'Unknown', reason: 'Needs review' }).discovery;
+  await discord.syncRadarChannel(f.client, f.guild.id);
+  assert.ok(store.existingDelivery(second.id, 'radar')?.message_id);
+  message.delete = originalDelete; await discord.syncRadarChannel(f.client, f.guild.id);
+  assert.equal(f.messages.includes(message), false); assert.equal(f.messages.length, 1);
+});
+
+test('separately opened manual drafts link an exact existing event without overwriting its notes/category', async () => {
+  const f = fixture(); const draft = { ...entry, sourceUrl: f.item.url, category: 'content' };
+  const first = await owner.publish(f.client, f.guild.id, 'owner', draft, 'stay');
+  const second = await owner.publish(f.client, f.guild.id, 'owner', { ...draft, description: 'Changed note', category: 'other' }, 'stay');
+  assert.equal(first.record.id, second.record.id); assert.equal(second.record.description, entry.description);
+  assert.equal(second.record.category, 'content'); assert.equal(count(f.target.id), 1);
+  assert.equal(calendar.listCalendarCandidates(f.target.id).filter(c => c.status === 'open').length, 0);
+});
+
+test('removed linked event is not silently recreated by a completed Radar replay', async () => {
+  const f = fixture(); await send(f, await edit(f, await open(f), entry));
+  const outcome = JSON.parse(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result);
+  calendar.cancelEvent(f.target.id, outcome.record.id, 'owner');
+  await assert.rejects(owner.publish(f.client, f.guild.id, 'owner', entry, 'stay', f.guild.id, f.discovery.id), /not recreated/);
+  assert.equal(count(f.target.id), 0);
+});
+
+test('Radar Suggestions opens the same source discovery with source-server authorization and creates no queue copy', async () => {
+  const f = fixture(); const before = store.listDiscoveries(f.guild.id);
+  const list = (await interact(f, 'harmony-manager:owner:suggestions:stray_kids')).body;
+  const selector = components(list).find(c => c.custom_id?.includes(':suggestion:'));
+  assert.equal(selector.options[0].value, String(f.discovery.id));
+  const entry = (await interact(f, selector.custom_id, { values: [String(f.discovery.id)] })).body;
+  assert.equal(fields(entry).Title, f.item.title.slice(0, 120));
+  assert.deepEqual(store.listDiscoveries(f.guild.id), before);
+  f.guild.ownerId = 'different'; f.guild.members.fetch = async () => ({ permissions: { has: () => false } });
+  const denied = (await interact(f, control(entry, 'edit'))).body; assert.match(denied.content, /Admin access/);
+});
+
+test('calendar home paging and past view retain all events and their exact timezone labels', () => {
+  const f = fixture();
+  for (let n = 1; n <= 12; n++) calendar.createCalendarEvent({ guildId: f.target.id, calendarType: 'stray_kids',
+    title: `Event ${n}`, eventDate: `2026-12-${String(n).padStart(2, '0')}`, eventAt: `2026-12-${String(n).padStart(2, '0')}T11:00:00Z`,
+    eventTimezone: 'Asia/Seoul', category: 'content', createdBy: 'owner' });
+  const options = { now: new Date('2026-12-01T17:00:00Z') };
+  assert.equal(components(owner.home('stray_kids', f.target.id, options)).find(c => c.type === 3).options.length, 10);
+  const second = owner.home('stray_kids', f.target.id, { ...options, page: 1 });
+  assert.equal(components(second).find(c => c.type === 3).options.length, 2);
+  assert.match(second.embeds[0].toJSON().description, /Asia\/Seoul/);
+  const past = owner.home('stray_kids', f.target.id, { now: new Date('2027-01-01T12:00:00Z'), past: true });
+  assert.match(past.embeds[0].toJSON().description, /PAST EVENTS/);
+  assert.equal(count(f.target.id), 12);
+});
+
+test('Ignore refreshes existing source/target manager panels so Suggestions count cannot remain stale', async () => {
+  const f = fixture(); const refreshed = [];
+  for (const guild of [f.guild, f.target]) {
+    const channel = { id: 'manager', isTextBased: () => true, messages: { fetch: async () => ({ edit: async body => refreshed.push([guild.id, body]) }) } };
+    guild.channels.cache.set('manager', channel); calendar.saveManagerPanel(guild.id, 'stray_kids', 'manager', 'panel');
+  }
+  await discord.syncRadarChannel(f.client, f.guild.id); await discord.removeRadarCard(f.client, f.guild.id, f.discovery.id);
+  assert.equal(refreshed.length, 2);
+  for (const [, body] of refreshed) assert.ok(components(body).some(c => c.label === 'Radar Suggestions'));
 });

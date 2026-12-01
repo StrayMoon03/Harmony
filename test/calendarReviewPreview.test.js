@@ -72,7 +72,8 @@ test('production-sized YouTube description renders a bounded preview and approve
   assert.equal(event.event_date, '2026-11-13'); assert.equal(event.event_at, null); assert.equal(event.all_day, 1);
   assert.equal(candidate.submitted_note, f.candidate.submitted_note); assert.equal(candidate.source_provenance, f.candidate.source_provenance);
   assert.equal(count(f), '📋 Review Discovered Events');
-  assert.equal(f.edits.at(-1).components[1].toJSON().components.find(c => c.custom_id.endsWith('candidate-inbox')).label, count(f));
+  assert.ok(controls(f.edits.at(-1)).some(c => c.label === 'Settings'));
+  assert.equal(count(f), '📋 Review Discovered Events');
   await interact(f, 'addmodal', { id: `harmony-manager:candidate:addmodal:${candidate.id}:tz:none:inbox:0`, modal: true,
     fields: { title: 'Replay must not create another event', 'event-date': '2026-11-13' } });
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_events WHERE guild_id=?').get(f.guildId).n, 1);
@@ -97,7 +98,8 @@ test('dismissal and approval remove only resolved candidates from the visibly re
   assert.equal(store.getCalendarCandidate(f.guildId, f.candidate.id).status, 'dismissed');
   assert.match(count(f), /\(1\)/);
   assert.equal(store.getCalendarCandidate(f.guildId, other.id).status, 'open');
-  assert.match(f.edits.at(-1).components[1].toJSON().components.find(c => c.custom_id.endsWith('candidate-inbox')).label, /\(1\)/);
+  assert.ok(controls(f.edits.at(-1)).some(c => c.label === 'Settings'));
+  assert.match(count(f), /\(1\)/);
 });
 
 test('opening non-English review has zero provider calls and no translation storage writes', async () => {

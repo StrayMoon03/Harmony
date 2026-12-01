@@ -56,6 +56,7 @@ function fixture(guildId) {
           get components() { return this.body.components; },
           get embeds() { return message.body.embeds.map((embed) => embed.toJSON()); },
           edit: async (payload) => { message.body = payload; return message; },
+          delete: async () => { message.deleted = true; },
         };
         sent.push(message);
         return message;
@@ -277,7 +278,7 @@ test("delivery edits the same message, recovers a pending send and preserves dec
   store.setReviewState(s.guild_id, discovered.id, "Watching");
   await discord.syncRadarChannel(f.client, s.guild_id);
   assert.equal(f.sent.length, 1);
-  assert.equal(f.sent[0].embeds[0].footer.text, "Watching for details");
+  assert.equal(f.sent[0].embeds[0].color, 0xfee75c);
 });
 
 test("delivery permission failures retain data; moving channels and off/on use configured destinations", async () => {
@@ -325,7 +326,7 @@ test("review components authorize in the configured Harmony channel and persist 
   const s = source();
   const discovery = ingest(s).discovery;
   const f = fixture(s.guild_id);
-  for (const [action, expected] of [["ignore", "Ignored"], ["watch", "Watching"]]) {
+  for (const [action, expected] of [["watch", "Watching"], ["ignore", "Ignored"]]) {
     const interaction = {
       customId: "harmony-radar:" + action + ":" + discovery.id, guildId: s.guild_id,
       guild: f.guild, member: { permissions: { has: () => true } }, user: { id: "owner" },
@@ -342,7 +343,7 @@ test("review components authorize in the configured Harmony channel and persist 
   };
   await discord.handleRadarInteraction(interaction);
   assert.match(interaction.body.content, /admin access/);
-  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Watching");
+  assert.equal(store.getDiscovery(s.guild_id, discovery.id).review_state, "Ignored");
 });
 
 test("setup rejects unusable channels and saves three official sources only after authorization", async () => {
@@ -475,7 +476,7 @@ test("handoff handles candidate:null and retains the existing published event's 
   assert.equal(saved.event_timezone, "Asia/Tokyo");
   assert.equal(saved.review_state, "Resolved");
   assert.equal(calendar.listCalendarCandidates(target.guild.id).length, 0);
-  assert.match(discord.payload(saved, store.supportingSources(discovery.id)).embeds[0].toJSON().footer.text, /existing calendar event/);
+  assert.ok(discord.payload(saved, store.supportingSources(discovery.id)).components.flatMap(r => r.toJSON().components).some(c => c.label === "Remove from Radar"));
 });
 test("handoff retains canonical existing candidate details instead of the submitted conflicting date", async () => {
   const { s, discovery, f, target } = handoffFixture();
@@ -1107,7 +1108,8 @@ test("owner-corrected handoff reaches existing target Schedule Manager inbox wit
   assert.equal(JSON.parse(candidate.source_metadata).allDay, true);
   assert.match(candidate.source_provenance, /straykids\.jype\.com/);
   assert.equal(target.sent.length, 0); // No parallel queue or new panel.
-  assert.match(panelEdits[0].components[1].toJSON().components[2].label, /Review Discovered Events \(1\)/);
+  assert.ok(panelEdits[0].components[0].toJSON().components.some(c => c.label === "Settings"));
+  assert.match(scheduler.managerPanelComponents("stray_kids", target.guild.id)[1].toJSON().components[2].label, /Review Discovered Events \(1\)/);
   const replies = [];
   await scheduler.handleEventSchedulerInteraction({ customId: "harmony-manager:stray_kids:candidate-inbox", guildId: target.guild.id,
     memberPermissions: { has: () => true }, isButton: () => true, reply: async body => replies.push(body) });

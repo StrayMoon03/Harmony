@@ -1339,7 +1339,7 @@ async function installScheduleManagers(guild) {
 }
 
 function managerPanelPayload(calendarType, guildId) {
-  return { content: managerPanelContent(calendarType), components: managerPanelComponents(calendarType, guildId), allowedMentions: { parse: [] } };
+  return require("./ownerCalendarService").home(calendarType, guildId);
 }
 
 /**
@@ -2856,6 +2856,7 @@ async function handleManagerInteraction(interaction) {
     return;
   }
   const parts = interaction.customId.split(":");
+  if (parts[1] === "owner") return require("./ownerCalendarService").handle(interaction);
   if (parts[1] === "inbox" && interaction.isButton()) {
     await interaction.update(parts[2] === "close"
       ? { content: "Discovered Events closed.", components: [], allowedMentions: { parse: [] } }
@@ -4401,6 +4402,7 @@ module.exports = {
   refreshPublishedCalendar,
   installScheduleManagers,
   refreshConfiguredScheduleManagers,
+  managerPanelPayload,
   managerPanelContent,
   managerPanelComponents,
   managerModal,
