@@ -5,6 +5,7 @@ const calendar = require('../stores/eventSchedulerStore');
 const radar = require('../stores/radarStore');
 const { resolveAdminCapabilities } = require('./operationsStatusService');
 const p = require('./radarPresentation');
+const { eligibility, operatingDay } = require('./radarInboxEligibility');
 const scheduler = () => require('./eventSchedulerService');
 const emptyMentions = { parse: [] };
 const LABELS = { stay: 'Youtiful STAY Calendar', harmony: 'Harmony Server Calendar' };
@@ -111,13 +112,12 @@ function eventPayload(event, prefix = 'harmony-manager:owner') {
     new ButtonBuilder().setStyle(ButtonStyle.Danger).setLabel('Delete Event').setCustomId(`${prefix}:delete:${event.guild_id}:${event.id}`));
   return { content: '', embeds: [embed], components: [buttons], allowedMentions: emptyMentions };
 }
-function suggestions(guildId) {
+function suggestions(guildId, { now = new Date() } = {}) {
   const settings = radarContext(guildId);
-  return settings ? radar.listDiscoveries(settings.guild_id).filter(d => ['Needs Review', 'Watching'].includes(d.review_state) && !d.handoff_result) : [];
+  return settings ? radar.listDiscoveries(settings.guild_id).filter(d => ['Needs Review', 'Watching'].includes(d.review_state) && !d.handoff_result && eligibility(d, radar.supportingSources(d.id), { now }).visible) : [];
 }
 function home(calendarType, guildId, { now = new Date(), past = false, page = 0 } = {}) {
-  const zone = scheduler().calendarPresentationTimezone(null);
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const today = operatingDay(now);
   const tomorrow = new Date(today + 'T00:00:00Z'); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const next = tomorrow.toISOString().slice(0, 10);
   const all = calendar.listCalendarEvents(guildId, calendarType, '0001-01-01', '9999-12-31').filter(e => eventDate(e) && (past ? eventDate(e) < today : eventDate(e) >= today)).sort((a, b) => eventDate(a).localeCompare(eventDate(b)) || a.id - b.id);
@@ -134,7 +134,7 @@ function home(calendarType, guildId, { now = new Date(), past = false, page = 0 
   const prefix = `harmony-manager:owner`;
   const controls = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`${prefix}:add:${calendarType}`).setLabel('+ Add Event').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`${prefix}:suggestions:${calendarType}`).setLabel('Radar Suggestions' + (suggestions(guildId).length ? ` (${suggestions(guildId).length})` : '')).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`${prefix}:suggestions:${calendarType}`).setLabel('Radar Suggestions' + (suggestions(guildId, { now }).length ? ` (${suggestions(guildId, { now }).length})` : '')).setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`${prefix}:${past ? 'home' : 'past'}:${calendarType}`).setLabel(past ? 'Upcoming Events' : 'Past Events').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`${prefix}:settings:${calendarType}`).setLabel('Settings').setStyle(ButtonStyle.Secondary));
   const components = [controls];
