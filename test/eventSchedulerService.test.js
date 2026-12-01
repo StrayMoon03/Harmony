@@ -5,7 +5,7 @@ const {
   parseEvent, localToUtc, buildCalendarMessages, parseManagerDraft,
   managerPanelContent, managerPanelComponents, managerCalendarType,
   managerModal, handleEventSchedulerInteraction, isEventSchedulerInteraction,
-  installScheduleManagers, refreshConfiguredScheduleManagers, publishMonthlyCalendar, refreshPublishedCalendar,
+  installScheduleManagers, refreshConfiguredScheduleManagers, managerPanelPayload, publishMonthlyCalendar, refreshPublishedCalendar,
   buildYoutifulCalendarMessages, YOUTIFUL_EVENT_TYPES, YOUTIFUL_EVENT_TYPE_ICONS, YOUTIFUL_TIMEZONE_OPTIONS,
   SKZ_TIMEZONE_OPTIONS,
   applyRecurringChanges,
@@ -484,7 +484,13 @@ test("manager panels stay scoped to their calendar", () => {
   assert.ok(strayRows.some((button) => button.custom_id === "harmony-manager:stray_kids:discovery-status"));
   const communityRows = managerPanelComponents("community").flatMap((row) => row.toJSON().components);
   assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:community:findnative"));
+  assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:community:birthdays"));
   assert.ok(!communityRows.some((button) => button.custom_id.includes(":discovery-")));
+  assert.ok(strayRows.some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
+  assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:owner:open:community"));
+  assert.match(managerPanelContent("community"), /Discord Scheduled Event reconciliation/);
+  assert.deepEqual(managerPanelPayload("community", "manager-panel-test").allowedMentions, { parse: [] });
+  assert.equal(managerPanelPayload("community", "manager-panel-test").content, managerPanelContent("community"));
   const toggle = strayRows.find((button) => button.custom_id === "harmony-manager:stray_kids:discovery-toggle");
   assert.equal(toggle.label, "⏱️ Turn Discovery On");
 });
@@ -949,9 +955,14 @@ test("startup refresh updates only already-configured manager panels", async () 
   assert.deepEqual(refreshed.map(({ messageId }) => messageId), beforeIds);
   assert.equal(control.messageCount(), 2);
   const updated = await control.messages.fetch(beforeIds[0]);
-  assert.match(updated.payload.embeds[0].toJSON().title, /STRAY KIDS CALENDAR/);
+  assert.match(updated.payload.content, /STRAY KIDS SCHEDULE MANAGER/);
+  assert.equal(updated.payload.embeds, undefined);
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
-    .some((button) => button.custom_id === "harmony-manager:owner:settings:stray_kids"));
+    .some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
+  assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
+    .some((button) => button.custom_id === "harmony-manager:stray_kids:candidate-inbox"));
+  assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
+    .some((button) => button.custom_id === "harmony-manager:stray_kids:add"));
 });
 
 test("startup refresh does not create panels for an unconfigured manager", async () => {
@@ -1002,11 +1013,17 @@ test("adding events refreshes the existing published calendar without duplicatin
   const strayKids = fakeChannel("calendar-refresh-stray-kids");
   const community = fakeChannel("calendar-refresh-community");
   store.setCalendarChannels(guildId, strayKids.id, community.id);
+  store.setManagerChannel(guildId, control.id);
   const guild = fakeGuild(guildId, [control, strayKids, community]);
   const client = { guilds: { cache: new Map([[guildId, guild]]), fetch: async () => guild } };
 
+  const [managerRef] = await installScheduleManagers(guild);
+  const originalManager = await control.messages.fetch(managerRef.messageId);
+  const originalManagerContent = originalManager.payload.content;
+
   await publishMonthlyCalendar(client, guildId, "stray_kids", "2026-10");
   assert.equal(strayKids.messageCount(), 1);
+  assert.equal(control.messageCount(), 2);
   const originalMessage = await strayKids.messages.fetch("calendar-refresh-stray-kids-message-1");
 
   const allDayId = store.createCalendarEvent({
@@ -1019,6 +1036,8 @@ test("adding events refreshes the existing published calendar without duplicatin
   const afterAllDay = await strayKids.messages.fetch(originalMessage.id);
   assert.match(afterAllDay.payload.embeds[0].description, /Bang Chan's 29th Birthday/);
   assert.ok(store.getEvent(guildId, allDayId));
+  assert.equal((await control.messages.fetch(managerRef.messageId)).payload.content, originalManagerContent);
+  assert.equal(store.getManagerPanel(guildId, "stray_kids").message_id, managerRef.messageId);
 
   const timedAt = localToUtc("2026-10-04", "07:00", "America/New_York");
   store.createCalendarEvent({

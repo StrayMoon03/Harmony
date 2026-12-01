@@ -152,6 +152,7 @@ async function handle(i) {
     await authorize(i.client, i.guildId, i.user.id);
     const [, , action, arg, value] = parts;
     const editor = () => require('./radarDiscord').entryReview;
+    if (action === 'open') { await i.reply({ ...home(arg, i.guildId), flags: MessageFlags.Ephemeral }); return true; }
     if (['home', 'past'].includes(action)) { await i.update(home(arg, i.guildId, { past: action === 'past', page: Number(value) || 0 })); return true; }
     if (action === 'settings') { await i.update({ content: 'Calendar Settings and existing discovery review', embeds: [], components: [...scheduler().managerPanelComponents(arg, i.guildId), new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`harmony-manager:owner:home:${arg}`).setLabel('Calendar').setStyle(ButtonStyle.Secondary))], allowedMentions: emptyMentions }); return true; }
     if (action === 'add') { await i.deferReply({ flags: MessageFlags.Ephemeral }); await editor().openManual(i, arg); return true; }

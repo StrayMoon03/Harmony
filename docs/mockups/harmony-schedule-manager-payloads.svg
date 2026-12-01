@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1210" viewBox="0 0 1000 1210" role="img" aria-labelledby="title desc">
+  <title id="title">Harmony Schedule Manager payload comparison</title>
+  <desc id="desc">Payload-based Discord dark-theme mockups comparing the historical Schedule Manager, the panel overwritten by PR 348, and the restored Schedule Manager with a separate Owner Event Workspace button.</desc>
+  <rect width="1000" height="1210" fill="#313338"/>
+  <rect width="190" height="1210" fill="#2b2d31"/>
+  <text x="28" y="48" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="20" font-weight="700">YOUTIFUL STAY</text>
+  <text x="28" y="112" fill="#949ba4" font-family="Arial,sans-serif" font-size="14">TEXT CHANNELS</text>
+  <text x="34" y="151" fill="#dbdee1" font-family="Arial,sans-serif" font-size="17"># harmony-admin</text>
+  <text x="34" y="187" fill="#949ba4" font-family="Arial,sans-serif" font-size="17"># schedule</text>
+  <text x="34" y="223" fill="#949ba4" font-family="Arial,sans-serif" font-size="17"># calendar</text>
+  <text x="220" y="48" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="23" font-weight="700">Schedule Manager payloads</text>
+  <text x="220" y="75" fill="#b5bac1" font-family="Arial,sans-serif" font-size="14">Mockups use the builders’ actual text and control labels. They are not live Discord captures.</text>
+
+  <g transform="translate(220 102)">
+    <rect width="740" height="305" rx="10" fill="#383a40"/>
+    <text x="24" y="34" fill="#23a55a" font-family="Arial,sans-serif" font-size="14" font-weight="700">HISTORICAL BASELINE · BEFORE PR #348</text>
+    <circle cx="40" cy="78" r="19" fill="#5865f2"/>
+    <text x="40" y="84" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="16" font-weight="700">H</text>
+    <text x="72" y="76" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="17" font-weight="700">Harmony</text>
+    <text x="72" y="101" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="19" font-weight="700">⭐ STRAY KIDS SCHEDULE MANAGER</text>
+    <text x="72" y="128" fill="#dbdee1" font-family="Arial,sans-serif" font-size="15">Use the admin controls below to manage this calendar.</text>
+    <text x="72" y="151" fill="#dbdee1" font-family="Arial,sans-serif" font-size="15">Calendar events do not require an announcement.</text>
+    <text x="72" y="181" fill="#b5bac1" font-family="Arial,sans-serif" font-size="14">Native event reconciliation requires View Channel permission.</text>
+    <g font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">
+      <rect x="72" y="205" width="126" height="34" rx="5" fill="#5865f2"/><text x="135" y="227" text-anchor="middle">➕ Add Event</text>
+      <rect x="204" y="205" width="149" height="34" rx="5" fill="#4e5058"/><text x="278" y="227" text-anchor="middle">👀 View / Preview</text>
+      <rect x="359" y="205" width="118" height="34" rx="5" fill="#4e5058"/><text x="418" y="227" text-anchor="middle">✏️ Edit Event</text>
+      <rect x="483" y="205" width="137" height="34" rx="5" fill="#da373c"/><text x="551" y="227" text-anchor="middle">❌ Cancel Event</text>
+      <rect x="72" y="250" width="140" height="34" rx="5" fill="#4e5058"/><text x="142" y="272" text-anchor="middle">🔍 Check Now</text>
+      <rect x="218" y="250" width="177" height="34" rx="5" fill="#4e5058"/><text x="306" y="272" text-anchor="middle">⏱️ Discovery On/Off</text>
+      <rect x="401" y="250" width="187" height="34" rx="5" fill="#5865f2"/><text x="494" y="272" text-anchor="middle">📋 Review Discovered Events</text>
+      <rect x="594" y="250" width="125" height="34" rx="5" fill="#4e5058"/><text x="656" y="272" text-anchor="middle" font-size="11">Send Room Links by DM</text>
+    </g>
+  </g>
+
+  <g transform="translate(220 432)">
+    <rect width="740" height="280" rx="10" fill="#383a40"/>
+    <text x="24" y="34" fill="#ed4245" font-family="Arial,sans-serif" font-size="14" font-weight="700">REGRESSION · PR #348 PAYLOAD ON THE SAME STORED MESSAGE</text>
+    <circle cx="40" cy="78" r="19" fill="#5865f2"/>
+    <text x="40" y="84" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="16" font-weight="700">H</text>
+    <text x="72" y="76" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="17" font-weight="700">Harmony</text>
+    <text x="72" y="106" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="19" font-weight="700">📅 STRAY KIDS CALENDAR</text>
+    <text x="72" y="139" fill="#dbdee1" font-family="Arial,sans-serif" font-size="15">No upcoming events. Use + Add Event.</text>
+    <g font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">
+      <rect x="72" y="166" width="125" height="36" rx="5" fill="#5865f2"/><text x="134" y="189" text-anchor="middle">+ Add Event</text>
+      <rect x="203" y="166" width="160" height="36" rx="5" fill="#4e5058"/><text x="283" y="189" text-anchor="middle">Radar Suggestions</text>
+      <rect x="369" y="166" width="116" height="36" rx="5" fill="#4e5058"/><text x="427" y="189" text-anchor="middle">Past Events</text>
+      <rect x="491" y="166" width="100" height="36" rx="5" fill="#4e5058"/><text x="541" y="189" text-anchor="middle">Settings</text>
+    </g>
+    <text x="72" y="235" fill="#b5bac1" font-family="Arial,sans-serif" font-size="14">Birthday Manager, schedule controls, and discovery actions are no longer on this message.</text>
+  </g>
+
+  <g transform="translate(220 737)">
+    <rect width="740" height="350" rx="10" fill="#383a40"/>
+    <text x="24" y="34" fill="#23a55a" font-family="Arial,sans-serif" font-size="14" font-weight="700">REPAIRED · HISTORICAL PANEL + SEPARATE OWNER WORKSPACE ENTRY</text>
+    <circle cx="40" cy="78" r="19" fill="#5865f2"/>
+    <text x="40" y="84" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="16" font-weight="700">H</text>
+    <text x="72" y="76" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="17" font-weight="700">Harmony</text>
+    <text x="72" y="106" fill="#f2f3f5" font-family="Arial,sans-serif" font-size="19" font-weight="700">⭐ STRAY KIDS SCHEDULE MANAGER</text>
+    <text x="72" y="135" fill="#dbdee1" font-family="Arial,sans-serif" font-size="15">Use the admin controls below to manage this calendar.</text>
+    <text x="72" y="158" fill="#dbdee1" font-family="Arial,sans-serif" font-size="15">Calendar events do not require an announcement.</text>
+    <g font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">
+      <rect x="72" y="185" width="126" height="34" rx="5" fill="#5865f2"/><text x="135" y="207" text-anchor="middle">➕ Add Event</text>
+      <rect x="204" y="185" width="149" height="34" rx="5" fill="#4e5058"/><text x="278" y="207" text-anchor="middle">👀 View / Preview</text>
+      <rect x="359" y="185" width="118" height="34" rx="5" fill="#4e5058"/><text x="418" y="207" text-anchor="middle">✏️ Edit Event</text>
+      <rect x="483" y="185" width="137" height="34" rx="5" fill="#da373c"/><text x="551" y="207" text-anchor="middle">❌ Cancel Event</text>
+      <rect x="72" y="230" width="140" height="34" rx="5" fill="#4e5058"/><text x="142" y="252" text-anchor="middle">🔍 Check Now</text>
+      <rect x="218" y="230" width="177" height="34" rx="5" fill="#4e5058"/><text x="306" y="252" text-anchor="middle">⏱️ Discovery On/Off</text>
+      <rect x="401" y="230" width="187" height="34" rx="5" fill="#5865f2"/><text x="494" y="252" text-anchor="middle">📋 Review Discovered Events</text>
+      <rect x="594" y="230" width="125" height="34" rx="5" fill="#4e5058"/><text x="656" y="252" text-anchor="middle" font-size="11">Send Room Links by DM</text>
+      <rect x="72" y="278" width="232" height="38" rx="5" fill="#4e5058"/><text x="188" y="302" text-anchor="middle">📅 Owner Event Workspace</text>
+    </g>
+    <text x="320" y="302" fill="#b5bac1" font-family="Arial,sans-serif" font-size="14">Opens ephemerally; manager stays separate.</text>
+  </g>
+  <text x="220" y="1140" fill="#949ba4" font-family="Arial,sans-serif" font-size="13">Historical payload labels come from eventSchedulerService.js at baseline 6be2fa1; regression labels come from ownerCalendarService.home().</text>
+</svg>
