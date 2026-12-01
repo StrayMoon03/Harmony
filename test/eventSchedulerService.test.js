@@ -491,6 +491,7 @@ test("manager panels stay scoped to their calendar", () => {
   assert.match(managerPanelContent("community"), /Discord Scheduled Event reconciliation/);
   assert.deepEqual(managerPanelPayload("community", "manager-panel-test").allowedMentions, { parse: [] });
   assert.equal(managerPanelPayload("community", "manager-panel-test").content, managerPanelContent("community"));
+  assert.deepEqual(managerPanelPayload("community", "manager-panel-test").embeds, []);
   const toggle = strayRows.find((button) => button.custom_id === "harmony-manager:stray_kids:discovery-toggle");
   assert.equal(toggle.label, "⏱️ Turn Discovery On");
 });
@@ -956,13 +957,87 @@ test("startup refresh updates only already-configured manager panels", async () 
   assert.equal(control.messageCount(), 2);
   const updated = await control.messages.fetch(beforeIds[0]);
   assert.match(updated.payload.content, /STRAY KIDS SCHEDULE MANAGER/);
-  assert.equal(updated.payload.embeds, undefined);
+  assert.deepEqual(updated.payload.embeds, []);
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
     .some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
     .some((button) => button.custom_id === "harmony-manager:stray_kids:candidate-inbox"));
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
     .some((button) => button.custom_id === "harmony-manager:stray_kids:add"));
+});
+
+test("manager setup and startup refresh clear stale Owner Calendar embeds without replacing panels or publications", async () => {
+  const guildId = `manager-clear-stale-embeds-${Date.now()}`;
+  const control = fakeChannel("stale-embeds-control");
+  const strayKids = fakeChannel("stale-embeds-stray-kids-calendar");
+  const community = fakeChannel("stale-embeds-community-calendar");
+  store.setCalendarChannels(guildId, strayKids.id, community.id);
+  store.setManagerChannel(guildId, control.id);
+  const guild = fakeGuild(guildId, [control, strayKids, community]);
+  const client = { guilds: { cache: new Map([[guildId, guild]]), fetch: async () => guild } };
+
+  const managerRefs = await installScheduleManagers(guild);
+  const managerMessageIds = managerRefs.map(({ messageId }) => messageId);
+  await publishMonthlyCalendar(client, guildId, "stray_kids", "2099-12");
+  await publishMonthlyCalendar(client, guildId, "community", "2099-12");
+  const publishedRefs = ["stray_kids", "community"].map((calendarType) =>
+    store.listPublishedCalendars(guildId, calendarType, "2099-12")[0]);
+
+  const seedStaleEmbed = async (calendarType, staleTitle) => {
+    const ref = store.getManagerPanel(guildId, calendarType);
+    const message = await control.messages.fetch(ref.message_id);
+    message.payload = { content: "old Owner Calendar", embeds: [{ title: staleTitle }], components: [] };
+    // Match Discord's PATCH behavior: omitted properties remain on the message.
+    message.edit = async (next) => {
+      message.payload = { ...message.payload, ...next };
+      return message;
+    };
+  };
+  const assertRestoredManager = async (calendarType) => {
+    const ref = store.getManagerPanel(guildId, calendarType);
+    const message = await control.messages.fetch(ref.message_id);
+    assert.deepEqual(message.payload.embeds, []);
+    assert.match(message.payload.content, new RegExp(calendarType === "stray_kids" ? "STRAY KIDS SCHEDULE MANAGER" : "YOUTIFUL STAYS SCHEDULE MANAGER"));
+    const ids = message.payload.components.flatMap((row) => row.toJSON().components.map((button) => button.custom_id));
+    for (const action of ["add", "view", "edit", "cancel", "owner:open:" + calendarType]) {
+      const customId = action.startsWith("owner:") ? `harmony-manager:${action}` : `harmony-manager:${calendarType}:${action}`;
+      assert.ok(ids.includes(customId), `missing ${customId}`);
+    }
+    if (calendarType === "community") {
+      assert.ok(ids.includes("harmony-manager:community:birthdays"));
+      assert.ok(ids.includes("harmony-manager:community:findnative"));
+    } else {
+      for (const action of ["discovery-check", "discovery-toggle", "candidate-inbox", "discovery-status"]) {
+        assert.ok(ids.includes(`harmony-manager:stray_kids:${action}`));
+      }
+    }
+  };
+
+  await seedStaleEmbed("stray_kids", "📅 YOUTIFUL STAY CALENDAR");
+  await seedStaleEmbed("community", "📅 COMMUNITY CALENDAR");
+  const setupRefresh = await installScheduleManagers(guild);
+  assert.deepEqual(setupRefresh.map(({ messageId }) => messageId), managerMessageIds);
+  assert.equal(control.messageCount(), 2);
+  await assertRestoredManager("stray_kids");
+  await assertRestoredManager("community");
+
+  await seedStaleEmbed("stray_kids", "📅 YOUTIFUL STAY CALENDAR");
+  await seedStaleEmbed("community", "📅 COMMUNITY CALENDAR");
+  const startupRefresh = await refreshConfiguredScheduleManagers(guild);
+  assert.deepEqual(startupRefresh.map(({ messageId }) => messageId), managerMessageIds);
+  assert.equal(control.messageCount(), 2);
+  await assertRestoredManager("stray_kids");
+  await assertRestoredManager("community");
+
+  for (let i = 0; i < publishedRefs.length; i += 1) {
+    const ref = publishedRefs[i];
+    const channel = i === 0 ? strayKids : community;
+    assert.deepEqual(store.listPublishedCalendars(guildId, ref.calendar_type, "2099-12").map((item) => item.message_id), [ref.message_id]);
+    const publicMessage = await channel.messages.fetch(ref.message_id);
+    assert.equal(publicMessage.payload.embeds.length, 1);
+    assert.match(publicMessage.payload.embeds[0].title, /YOUTIFUL STAYS|STRAY KIDS/);
+  }
+  assert.deepEqual(managerRefs.map(({ messageId }) => messageId), managerMessageIds);
 });
 
 test("startup refresh does not create panels for an unconfigured manager", async () => {
