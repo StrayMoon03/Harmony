@@ -461,7 +461,7 @@ async function handleBirthdayManagerInteraction(interaction, action) {
     return true;
   }
   if (action === "birthdaymembers" && interaction.isButton?.()) {
-    await interaction.update({ content: "🎂 **MEMBER BIRTHDAYS**\n\nManage Discord-member birthdays, messages, and previews.", components: birthdayMemberComponents(), embeds: [] });
+    await interaction.update({ content: "🎂 **MEMBER BIRTHDAYS**\n\nHarmony automatically uses each saved birthday name and bias for a birthday wish and an invitation to share pictures, clips, and moments. OT8, Still deciding, and an empty bias receive the general Stray Kids message.\n\nPreview an announcement anytime. Customize is an optional override.", components: birthdayMemberComponents(), embeds: [] });
     return true;
   }
   if (action === "birthdaysettingsmenu" && interaction.isButton?.()) {
