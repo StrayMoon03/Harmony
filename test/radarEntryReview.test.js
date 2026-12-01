@@ -356,6 +356,6 @@ test('Ignore refreshes existing Schedule Manager references without changing the
     assert.match(body.content, /STRAY KIDS SCHEDULE MANAGER/);
     assert.ok(components(body).some(c => c.custom_id === 'harmony-manager:owner:open:stray_kids'));
     assert.ok(components(body).some(c => c.custom_id === 'harmony-manager:stray_kids:candidate-inbox'));
-    assert.equal(body.embeds, undefined);
+    assert.deepEqual(body.embeds, []);
   }
 });

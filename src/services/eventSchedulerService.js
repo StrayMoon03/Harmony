@@ -1349,7 +1349,9 @@ function managerPanelPayload(calendarType, guildId) {
   // The established Schedule Manager is a distinct admin panel from the
   // member-facing published calendar and the newer owner event workspace.
   // Keep this stable because startup refresh edits the stored manager message.
-  return { content: managerPanelContent(calendarType), components: managerPanelComponents(calendarType, guildId), allowedMentions: { parse: [] } };
+  // Explicitly clear embeds left by the pre-recovery Owner Calendar payload;
+  // Discord message edits preserve fields that are omitted from the PATCH.
+  return { content: managerPanelContent(calendarType), embeds: [], components: managerPanelComponents(calendarType, guildId), allowedMentions: { parse: [] } };
 }
 
 /**
