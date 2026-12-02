@@ -1314,13 +1314,14 @@ function upcomingCalendarEvents(guildId, calendarType, now = new Date()) {
 
 async function installOwnerEventWorkspace(guild, channel) {
   if (!channel?.isTextBased()) throw new Error("Choose a text channel for the Owner Event Workspace.");
+  if (channel.guild?.id !== guild.id) throw new Error("The Owner Event Workspace can only be installed in the Harmony server.");
+  const ownerCalendar = require("./ownerCalendarService");
+  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
+  if (!target || target.guildId === guild.id) throw new Error("This server is not configured as Harmony's cross-server event control server. The Owner Event Workspace was not installed.");
   const permissions = channel.permissionsFor(guild.members.me);
   if (!permissions?.has(PermissionFlagsBits.ViewChannel) || !permissions?.has(PermissionFlagsBits.SendMessages) || !permissions?.has(PermissionFlagsBits.EmbedLinks)) {
     throw new Error("Harmony needs View Channel, Send Messages, and Embed Links in the Owner Event Workspace channel.");
   }
-  const ownerCalendar = require("./ownerCalendarService");
-  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
-  if (!target || target.guildId === guild.id) throw new Error("Configure Harmony Radar's calendar target before installing the standalone Owner Event Workspace.");
   const payload = ownerCalendar.workspaceHome(guild.id, target.guildId);
   const existing = store.getOwnerWorkspace(guild.id);
   let message = existing?.owner_workspace_channel_id === channel.id && existing?.owner_workspace_message_id
