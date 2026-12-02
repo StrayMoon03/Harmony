@@ -244,7 +244,6 @@ async function downloadMedia(url, options = {}) {
       authFailure ||= classifyAuthenticatedProviderFailure(attempt.error, { authenticatedRequest: true });
     }
   }
-  const authenticatedFallbackAttempted = ytDlpAttempts.cookieAttempted || ytDlpAttempts.failures.some((attempt) => attempt.useCookies);
   if (ytDlpAttempts.result) {
     const hasVideo = ytDlpAttempts.result.files?.some((file) => file.isVideo);
     if (!isReel || (hasVideo && ytDlpAttempts.result.hasAudio !== false)) {
@@ -253,26 +252,34 @@ async function downloadMedia(url, options = {}) {
     if (hasVideo) silentVideoFallback = ytDlpAttempts.result;
   }
 
-  try {
-    if (ytDlpAttempts.result || ytDlpAttempts.failures.length) await pauseInstagramRetry(signal);
-    console.log("Instagram falling back to gallery-dl for the exact post.");
-    const galleryDir = path.join(jobDir, "gallery-dl");
-    await fs.mkdir(galleryDir, { recursive: true });
-    const getGallery = options.downloadWithGalleryDl || downloadWithGalleryDl;
-    const result = await getGallery(url, galleryDir, { signal });
-    const hasVideo = result.files?.some((file) => file.isVideo);
-    if (!isReel || (hasVideo && result.hasAudio !== false)) {
-      return withAuthFailure(result);
-    }
-    if (hasVideo) silentVideoFallback ||= result;
-  } catch (galleryError) {
-    if (signal?.aborted) {
-      await fs.rm(jobDir, { recursive: true, force: true });
-      throw signal.reason || galleryError;
-    }
-    errors.push(galleryError);
-    if (authenticatedFallbackAttempted) {
-      authFailure ||= classifyAuthenticatedProviderFailure(galleryError, { authenticatedRequest: true });
+  // gallery-dl: public pass first, then (only if the earlier steps did not
+  // already produce a usable result) one pass with Harmony's session.
+  const getGallery = options.downloadWithGalleryDl || downloadWithGalleryDl;
+  const galleryPasses = (await instagramCookiesAvailable()) ? [false, true] : [false];
+  let galleryRan = false;
+  for (const useCookies of galleryPasses) {
+    try {
+      if (galleryRan || ytDlpAttempts.result || ytDlpAttempts.failures.length) await pauseInstagramRetry(signal);
+      galleryRan = true;
+      console.log(`Instagram falling back to gallery-dl for the exact post${useCookies ? " (with session)" : ""}.`);
+      const galleryDir = path.join(jobDir, useCookies ? "gallery-dl-cookie" : "gallery-dl");
+      await fs.mkdir(galleryDir, { recursive: true });
+      const result = await getGallery(url, galleryDir, { signal, useCookies });
+      const hasVideo = result.files?.some((file) => file.isVideo);
+      if (!isReel || (hasVideo && result.hasAudio !== false)) {
+        return withAuthFailure(result);
+      }
+      if (hasVideo) silentVideoFallback ||= result;
+    } catch (galleryError) {
+      if (signal?.aborted) {
+        await fs.rm(jobDir, { recursive: true, force: true });
+        throw signal.reason || galleryError;
+      }
+      errors.push(galleryError);
+      // Only a failure of the logged-in pass says anything about the session.
+      if (useCookies) {
+        authFailure ||= classifyAuthenticatedProviderFailure(galleryError, { authenticatedRequest: true });
+      }
     }
   }
 
@@ -318,6 +325,19 @@ async function downloadMedia(url, options = {}) {
   throw failure;
 }
 
+function instagramCookiesPath() {
+  return process.env.INSTAGRAM_COOKIES || path.resolve(__dirname, "../../instagram-cookies.txt");
+}
+
+async function instagramCookiesAvailable() {
+  try {
+    await fs.access(instagramCookiesPath());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function runInstagramYtDlpAttempts(url, jobDir, options = {}) {
   const signal = options.signal;
   const cookiePath = process.env.INSTAGRAM_COOKIES || path.resolve(__dirname, "../../instagram-cookies.txt");
@@ -326,11 +346,13 @@ async function runInstagramYtDlpAttempts(url, jobDir, options = {}) {
   let bestResult = null;
   let cookieAttempted = false;
 
-  // Reels try the configured session first, then public retrieval. Preserve
-  // the existing public-first order for other Instagram media. Keep attempts
-  // isolated so a failed second attempt cannot delete a usable first result.
+  // Every Instagram URL (reels included) is tried without Harmony's login
+  // first. The session is only used when the public attempt fails or yields a
+  // video with no audio, so a typical public post makes no logged-in request
+  // and the account is exposed as little as possible. Keep attempts isolated
+  // so a failed second attempt cannot delete a usable first result.
   let attemptIndex = 0;
-  const attemptOrder = isInstagramReelUrl(url) ? [true, false] : [false, true];
+  const attemptOrder = [false, true];
   for (const useCookies of attemptOrder) {
     let attemptDir = path.join(jobDir, useCookies ? "yt-dlp-cookie" : "yt-dlp-public");
     if (useCookies) {
@@ -602,7 +624,7 @@ async function downloadWithYtDlp(url, jobDir, options = {}) {
  *
  * @param {string} url
  * @param {string} jobDir
- * @param {{ signal?: AbortSignal }} [options]
+ * @param {{ signal?: AbortSignal, useCookies?: boolean }} [options]
  * @returns {Promise<DownloadResult>}
  */
 async function downloadWithGalleryDl(url, jobDir, options = {}) {
@@ -624,11 +646,15 @@ async function downloadWithGalleryDl(url, jobDir, options = {}) {
     "-d",
     jobDir,
   ];
-  try {
-    await fs.access(cookiesPath);
-    args.unshift("--cookies", cookiesPath);
-  } catch {
-    console.warn("Instagram gallery-dl is continuing without cookies.");
+  // Callers pass useCookies:false for the public pass; the session is only
+  // attached when a caller asks for it (default keeps the old behavior).
+  if (options.useCookies !== false) {
+    try {
+      await fs.access(cookiesPath);
+      args.unshift("--cookies", cookiesPath);
+    } catch {
+      console.warn("Instagram gallery-dl is continuing without cookies.");
+    }
   }
   args.push(url);
 

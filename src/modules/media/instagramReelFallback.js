@@ -11,7 +11,7 @@ const DIAGNOSTIC_KEYS = new Set([
   "requestedPageConfirmed", "loginRoute", "checkpointRoute",
   "inspectResponseSeen", "responseJsonParsed", "responseJsonFailed",
   "exactRecordSeen", "exactVideoDeclared", "allowedVideoCandidateSeen",
-  "scriptJsonParsed", "scriptJsonFailed", "helperCompleted",
+  "scriptJsonParsed", "scriptJsonFailed", "helperCompleted", "sessionPass",
 ]);
 const SESSION_DIAGNOSTIC_ALLOW = {
   cookieCount: (value) => Number.isInteger(value) && value >= 0 && value < 10000,
@@ -123,17 +123,24 @@ async function saveVerifiedReel(result, expectedCode, jobDir, deps = {}) {
   throw new Error("Instagram exact reel recovery could not verify a playable video");
 }
 
-async function downloadInstagramReel(url, jobDir, options = {}) {
-  const code = exactReelCode(url);
+async function runReelBrowser(url, code, jobDir, options, useSession) {
+  const run = options.exec || exec;
+  const env = options.env || process.env;
+  const args = [path.join(__dirname, "instagramReelBrowser.py"), url, ...(useSession ? ["--session"] : [])];
+  // Each pass saves into its own folder so a failed session pass cannot delete
+  // or overwrite the video the public pass already verified.
+  const passDir = path.join(jobDir, useSession ? "session" : "public");
   let stdout;
   try {
-    const output = await withBrowserLock(() => exec(process.env.PYTHON_PATH || "python3", [path.join(__dirname, "instagramReelBrowser.py"), url], { timeout: 45000, maxBuffer: 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}) }), { signal: options.signal });
+    const output = await withBrowserLock(() => run(env.PYTHON_PATH || "python3", args, { timeout: 45000, maxBuffer: 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}) }), { signal: options.signal });
     stdout = output.stdout;
     logBrowserDiagnostics(output.stderr);
   } catch (error) {
     const diagnostics = sanitizedBrowserDiagnostics(error.stderr);
     logBrowserDiagnostics(error.stderr);
     const failure = new Error("Instagram browser could not verify the requested reel");
+    // A login or checkpoint wall only says something about the session when
+    // the session was actually loaded.
     if (diagnostics?.cookiesLoaded && diagnostics.checkpointRoute) {
       failure.socialAuthFailureKind = "owner";
       failure.socialAuthFailureCategory = "checkpoint";
@@ -149,8 +156,38 @@ async function downloadInstagramReel(url, jobDir, options = {}) {
   try { result = JSON.parse(line.slice("HARMONY_INSTAGRAM_REEL:".length)); }
   catch { throw new Error("Instagram browser returned invalid reel metadata"); }
   options.signal?.throwIfAborted();
-  const saved = await saveVerifiedReel(result, code, jobDir, { signal: options.signal });
+  await fs.mkdir(passDir, { recursive: true });
+  const saved = await saveVerifiedReel(result, code, passDir, { signal: options.signal, fetch: options.fetch, exec: options.probeExec });
   return { ...saved, creator: result.creator };
+}
+
+async function downloadInstagramReel(url, jobDir, options = {}) {
+  const code = exactReelCode(url);
+  const env = options.env || process.env;
+  const cookiesConfigured = Boolean(env.INSTAGRAM_COOKIES);
+  // Logged-out pass first. Harmony's Instagram session is only loaded in a
+  // second pass if the first one cannot verify the exact reel.
+  let publicResult = null;
+  let publicFailure = null;
+  try {
+    publicResult = await runReelBrowser(url, code, jobDir, options, false);
+  } catch (error) {
+    if (options.signal?.aborted || !cookiesConfigured) throw error;
+    publicFailure = error;
+  }
+  // A public pass that only produced a silent copy may still have a version
+  // with sound when signed in, so give the session one chance at audio.
+  if (publicResult && (publicResult.hasAudio !== false || !cookiesConfigured || options.signal?.aborted)) return publicResult;
+  console.log("Instagram reel browser retrying with Harmony's Instagram session.");
+  try {
+    const sessionResult = await runReelBrowser(url, code, jobDir, options, true);
+    if (publicResult && sessionResult.hasAudio !== true) return publicResult;
+    return sessionResult;
+  } catch (sessionError) {
+    if (options.signal?.aborted) throw sessionError;
+    if (publicResult) return publicResult;
+    throw sessionError;
+  }
 }
 
 module.exports = { downloadInstagramReel, saveVerifiedReel, exactReelCode, sanitizedBrowserDiagnostics };

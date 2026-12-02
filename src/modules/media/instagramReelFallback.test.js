@@ -215,3 +215,96 @@ test("first exact verified silent video is retained when no audio rendition exis
     assert.deepEqual(await fs.readdir(dir), ["instagram-verified-reel-0.mp4"]);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+async function runReelPasses({ cookies, outcomes }) {
+  const { downloadInstagramReel } = require("./instagramReelFallback");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "harmony-reel-pass-"));
+  const helperArgs = [];
+  const exec = async (_python, args) => {
+    helperArgs.push(args);
+    const outcome = outcomes[helperArgs.length - 1];
+    if (outcome === "fail") {
+      const error = new Error("helper failed");
+      error.stderr = 'HARMONY_INSTAGRAM_DIAGNOSTICS:{"helperStarted":true,"cookiesLoaded":' + (args.includes("--session") ? "true" : "false") + ',"loginRoute":true}';
+      throw error;
+    }
+    return { stdout: "HARMONY_INSTAGRAM_REEL:" + JSON.stringify({ code: "EXACT", videos: [`https://scontent-a.cdninstagram.com/${outcome}.mp4`], creator: "someone" }), stderr: "" };
+  };
+  const fetch = async (url) => ({ ok: true, headers: new Headers({ "content-type": "video/mp4" }), body: [Buffer.alloc(2048, url.includes("silent") ? 1 : 2)] });
+  const probeExec = async (_ffprobe, args) => ({ stdout: JSON.stringify({ streams: [{ codec_type: "video" }, ...(String(args.at(-1)).length ? [{ codec_type: "audio" }] : [])] }) });
+  // Silent clips are recognised by the fixed byte value written above.
+  const silentAwareProbe = async (ffprobe, args) => {
+    const bytes = await fs.readFile(args.at(-1));
+    return bytes[0] === 1 ? { stdout: JSON.stringify({ streams: [{ codec_type: "video" }] }) } : probeExec(ffprobe, args);
+  };
+  const env = cookies ? { INSTAGRAM_COOKIES: "/cookies.txt" } : {};
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (value) => logs.push(value);
+  try {
+    const result = await downloadInstagramReel("https://www.instagram.com/reel/EXACT/", dir, { exec, fetch, probeExec: silentAwareProbe, env }).then((value) => ({ value }), (error) => ({ error }));
+    return { ...result, helperArgs, logs, dir };
+  } finally {
+    console.log = originalLog;
+  }
+}
+
+test("reel browser: a public pass that verifies the reel never loads the session", async () => {
+  const { value, helperArgs, dir } = await runReelPasses({ cookies: true, outcomes: ["audio"] });
+  try {
+    assert.equal(helperArgs.length, 1);
+    assert.ok(!helperArgs[0].includes("--session"));
+    assert.equal(value.hasAudio, true);
+    assert.match(value.files[0], /\/public\//);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("reel browser: the session pass only runs after the public pass fails", async () => {
+  const { value, helperArgs, logs, dir } = await runReelPasses({ cookies: true, outcomes: ["fail", "audio"] });
+  try {
+    assert.equal(helperArgs.length, 2);
+    assert.ok(!helperArgs[0].includes("--session"));
+    assert.ok(helperArgs[1].includes("--session"));
+    assert.equal(value.hasAudio, true);
+    assert.match(value.files[0], /\/session\//);
+    assert.ok(logs.some((line) => /retrying with Harmony's Instagram session/.test(line)));
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("reel browser: without a configured session only the public pass runs", async () => {
+  const { error, helperArgs, dir } = await runReelPasses({ cookies: false, outcomes: ["fail", "audio"] });
+  try {
+    assert.equal(helperArgs.length, 1);
+    assert.equal(error.message, "Instagram browser could not verify the requested reel");
+    // A login wall seen while logged out says nothing about the session.
+    assert.equal(error.socialAuthFailureKind, undefined);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("reel browser: only a failure of the session pass is blamed on the session", async () => {
+  const { error, helperArgs, dir } = await runReelPasses({ cookies: true, outcomes: ["fail", "fail"] });
+  try {
+    assert.equal(helperArgs.length, 2);
+    assert.equal(error.socialAuthFailureKind, "session");
+    assert.equal(error.socialAuthFailureCategory, "login_required");
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test("reel browser: a silent public copy gets one session attempt at audio and is kept if that fails", async () => {
+  const upgraded = await runReelPasses({ cookies: true, outcomes: ["silent", "audio"] });
+  try {
+    assert.equal(upgraded.helperArgs.length, 2);
+    assert.equal(upgraded.value.hasAudio, true);
+  } finally { await fs.rm(upgraded.dir, { recursive: true, force: true }); }
+  const kept = await runReelPasses({ cookies: true, outcomes: ["silent", "fail"] });
+  try {
+    assert.equal(kept.helperArgs.length, 2);
+    assert.equal(kept.value.hasAudio, false);
+    assert.equal((await fs.stat(kept.value.files[0])).size, 2048);
+  } finally { await fs.rm(kept.dir, { recursive: true, force: true }); }
+  const noSession = await runReelPasses({ cookies: false, outcomes: ["silent"] });
+  try {
+    assert.equal(noSession.helperArgs.length, 1);
+    assert.equal(noSession.value.hasAudio, false);
+  } finally { await fs.rm(noSession.dir, { recursive: true, force: true }); }
+});
