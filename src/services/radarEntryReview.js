@@ -200,6 +200,8 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
           await owner.refresh(i.client, target, e, latest.event_date);
         } else s.outcome = await owner.publish(i.client, i.guildId, i.user.id, s.draft, s.destination, s.discovery?.guild_id, s.discovery?.id);
         s.draft = eventDraft(s.outcome.record); s.completed = true;
+        const workspaceGuild = i.client.guilds.cache.get(i.guildId) || await i.client.guilds.fetch(i.guildId).catch(() => null);
+        if (workspaceGuild) await scheduler().refreshConfiguredOwnerEventWorkspace(workspaceGuild).catch(() => {});
         if (s.discovery) await syncRadarChannel(i.client, s.discovery.guild_id, { priorityDiscoveryId: s.discovery.id });
       } catch (error) {
         s.frozen = !!(s.discovery && store.getDiscovery(s.discovery.guild_id, s.discovery.id)?.handoff_request);
