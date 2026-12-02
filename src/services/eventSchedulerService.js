@@ -120,7 +120,7 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:findnative`).setLabel("🔎 Find Discord Event").setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`${prefix}:birthdays`).setLabel("🎂 Birthdays").setStyle(ButtonStyle.Primary),
       roomLinkEntry,
-    )];
+    ), ownerCalendarWorkspaceRow(calendarType)];
   }
   if (calendarType === "stray_kids") {
     return [row, new ActionRowBuilder().addComponents(
@@ -129,9 +129,9 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:candidate-inbox`).setLabel(pendingDiscoveryLabel(guildId)).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`${prefix}:discovery-status`).setLabel("📊 Discovery Status").setStyle(ButtonStyle.Secondary),
       roomLinkEntry,
-    )];
+    ), ownerCalendarWorkspaceRow(calendarType)];
   }
-  return [row];
+  return [row, ownerCalendarWorkspaceRow(calendarType)];
 }
 
 function ownerCalendarWorkspaceRow(calendarType) {
