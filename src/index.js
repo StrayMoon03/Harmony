@@ -80,6 +80,7 @@ const {
   isEventSchedulerInteraction,
   startEventScheduler,
   refreshConfiguredScheduleManagers,
+  refreshConfiguredOwnerEventWorkspace,
   registerScheduledEventListeners,
   offerEventReminder,
 } = require("./services/eventSchedulerService");
@@ -200,6 +201,14 @@ client.once("clientReady", async () => {
         guildId: guild.id,
         error: error.message,
       });
+    }
+  }
+
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await refreshConfiguredOwnerEventWorkspace(guild);
+    } catch (error) {
+      console.error("Owner Event Workspace startup refresh failed", { guildId: guild.id, error: error.message });
     }
   }
 
