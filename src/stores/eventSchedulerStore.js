@@ -711,6 +711,21 @@ function getManagerChannel(guildId) {
   return getDb().prepare("SELECT manager_channel_id FROM calendar_settings WHERE guild_id = ?").get(guildId)?.manager_channel_id || null;
 }
 
+function setOwnerWorkspace(guildId, channelId, messageId) {
+  getDb().prepare(`
+    INSERT INTO calendar_settings (guild_id, owner_workspace_channel_id, owner_workspace_message_id, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(guild_id) DO UPDATE SET
+      owner_workspace_channel_id = excluded.owner_workspace_channel_id,
+      owner_workspace_message_id = excluded.owner_workspace_message_id,
+      updated_at = excluded.updated_at
+  `).run(guildId, channelId || null, messageId || null, new Date().toISOString());
+}
+
+function getOwnerWorkspace(guildId) {
+  return getDb().prepare("SELECT owner_workspace_channel_id, owner_workspace_message_id FROM calendar_settings WHERE guild_id = ?").get(guildId) || null;
+}
+
 function setReconciliationChannel(guildId, reconciliationChannelId) {
   getDb().prepare(`
     INSERT INTO calendar_settings (guild_id, reconciliation_channel_id, updated_at)
@@ -1141,6 +1156,8 @@ function publishOwnerEntry({ guildId, calendarType, destinationLabel, input, act
 }
 
 module.exports = {
+  setOwnerWorkspace,
+  getOwnerWorkspace,
   publishOwnerEntry,
   createEvent,
   createCalendarEvent,

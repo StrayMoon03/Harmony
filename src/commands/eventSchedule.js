@@ -13,6 +13,7 @@ const {
   CALENDAR_CATEGORIES,
   CALENDAR_CATEGORY_LABELS,
   installScheduleManagers,
+  installOwnerEventWorkspace,
   cancelHarmonyOneOffEvent,
   updateOneOffCalendarSchedule,
   cancellationConfirmationComponents,
@@ -79,6 +80,11 @@ data.addSubcommand((sub) => sub
   .addChannelOption((o) => o.setName("reconciliation-channel").setDescription("Where Discord-first event reconciliation prompts are posted").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)));
 
 data.addSubcommand((sub) => sub
+  .setName("setup-owner-workspace")
+  .setDescription("Install the Owner Event Workspace in the Harmony server")
+  .addChannelOption((o) => o.setName("channel").setDescription("Harmony channel for the standalone Owner Event Workspace").setRequired(true).addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)));
+
+data.addSubcommand((sub) => sub
   .setName("event-titles")
   .setDescription("List or add saved Youtiful Stays event titles")
   .addStringOption((o) => o.setName("action").setDescription("Title action").setRequired(true).addChoices({ name: "List", value: "list" }, { name: "Add Title", value: "add" }, { name: "Rename Title", value: "rename" }, { name: "Remove Title", value: "remove" }))
@@ -122,6 +128,14 @@ async function execute(interaction) {
       await interaction.editReply(panels.length
         ? `Schedule Manager panels installed/refreshed in <#${controlChannel.id}>: ${panels.map((panel) => panel.calendarType === "stray_kids" ? "Stray Kids" : "Youtiful Stays").join(", ")}. Discord Scheduled Event reconciliation: ${configuredReconciliation ? `<#${configuredReconciliation}>` : "Not configured"}.`
         : `No manager panels could be installed in that control channel. Discord Scheduled Event reconciliation: ${configuredReconciliation ? `<#${configuredReconciliation}>` : "Not configured"}.`);
+    } catch (error) { await interaction.editReply(error.message); }
+    return;
+  }
+  if (action === "setup-owner-workspace") {
+    try {
+      const channel = interaction.options.getChannel("channel", true);
+      const workspace = await installOwnerEventWorkspace(interaction.guild, channel);
+      await interaction.editReply(`Owner Event Workspace installed in <#${workspace.channelId}>. Stray Kids Calendar is the default destination; alternate calendar choices remain available inside the workspace.`);
     } catch (error) { await interaction.editReply(error.message); }
     return;
   }

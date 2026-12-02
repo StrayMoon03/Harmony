@@ -787,6 +787,12 @@ function migrate(database) {
   if (!settingColumns.has("reconciliation_channel_id")) {
     database.exec("ALTER TABLE calendar_settings ADD COLUMN reconciliation_channel_id TEXT");
   }
+  if (!settingColumns.has("owner_workspace_channel_id")) {
+    database.exec("ALTER TABLE calendar_settings ADD COLUMN owner_workspace_channel_id TEXT");
+  }
+  if (!settingColumns.has("owner_workspace_message_id")) {
+    database.exec("ALTER TABLE calendar_settings ADD COLUMN owner_workspace_message_id TEXT");
+  }
 
   const welcomePassSettingColumns = new Set(
     database.prepare("PRAGMA table_info(welcome_pass_settings)").all()

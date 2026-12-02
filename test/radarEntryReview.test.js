@@ -70,6 +70,33 @@ test('Schedule Manager Owner Event Workspace opens privately through the preserv
   assert.equal(f.messages.length, 0, 'opening the workspace sends no public message');
 });
 
+
+test('standalone Harmony workspace reads the configured cross-server Stray Kids calendar without publishing', () => {
+  const f = fixture();
+  calendar.createCalendarEvent({
+    guildId: f.target.id, calendarType: 'stray_kids', title: 'Cross-server event',
+    eventDate: '2027-01-15', allDay: true, category: 'stream', createdBy: 'owner'
+  });
+  const body = owner.workspaceHome(f.guild.id, f.target.id, { now: new Date('2026-12-02T12:00:00Z') });
+  assert.match(body.embeds[0].toJSON().title, /OWNER EVENT WORKSPACE/);
+  assert.match(body.embeds[0].toJSON().description, /Cross-server event/);
+  assert.ok(components(body).some(button => button.custom_id === 'harmony-manager:owner:add:stray_kids'));
+  assert.ok(components(body).some(button => button.custom_id === `harmony-manager:owner:view:${f.target.id}`));
+  assert.equal(count(f.guild.id), 0, 'workspace does not create a shadow Harmony-server event');
+});
+
+test('Owner Event Workspace persistence columns migrate independently of Schedule Manager panels', () => {
+  const columns = new Set(getDb().prepare('PRAGMA table_info(calendar_settings)').all().map(row => row.name));
+  assert.ok(columns.has('owner_workspace_channel_id'));
+  assert.ok(columns.has('owner_workspace_message_id'));
+  const f = fixture();
+  calendar.setOwnerWorkspace(f.guild.id, 'owner-room', 'owner-message');
+  assert.deepEqual(calendar.getOwnerWorkspace(f.guild.id), {
+    owner_workspace_channel_id: 'owner-room', owner_workspace_message_id: 'owner-message'
+  });
+  assert.equal(calendar.getManagerPanel(f.guild.id, 'stray_kids'), null);
+});
+
 const count = guildId => getDb().prepare('SELECT COUNT(*) n FROM scheduled_events WHERE guild_id=? AND cancelled_at IS NULL').get(guildId).n;
 const send = (f, body) => interact(f, control(body, 'send'));
 

@@ -145,12 +145,40 @@ function home(calendarType, guildId, { now = new Date(), past = false, page = 0 
     new ButtonBuilder().setCustomId(`${prefix}:${past ? 'past' : 'home'}:${calendarType}:${page + 1}`).setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled((page + 1) * 10 >= all.length)));
   return { content: '', embeds: [embed], components, allowedMentions: emptyMentions };
 }
+
+function workspaceHome(contextGuildId, targetGuildId, { now = new Date(), past = false, page = 0 } = {}) {
+  const base = home("stray_kids", targetGuildId, { now, past, page });
+  const embed = new EmbedBuilder(base.embeds[0].toJSON()).setTitle("📅 OWNER EVENT WORKSPACE · STRAY KIDS CALENDAR");
+  const components = [];
+  const primary = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("harmony-manager:owner:add:stray_kids").setLabel("+ Add Event").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("harmony-manager:owner:suggestions:stray_kids").setLabel("Radar Suggestions" + (suggestions(contextGuildId, { now }).length ? ` (${suggestions(contextGuildId, { now }).length})` : "")).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`harmony-manager:owner:workspace${past ? "home" : "past"}:${targetGuildId}:${page}`).setLabel(past ? "Upcoming Events" : "Past Events").setStyle(ButtonStyle.Secondary)
+  );
+  components.push(primary);
+  const eventSelect = base.components.find(row => row.components?.some(component => component.data?.custom_id?.startsWith("harmony-manager:owner:view:")));
+  if (eventSelect) components.push(eventSelect);
+  if (base.components.length > 2) {
+    const nav = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`harmony-manager:owner:workspace${past ? "past" : "home"}:${targetGuildId}:${Math.max(0, page - 1)}`).setLabel("Previous").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+      new ButtonBuilder().setCustomId(`harmony-manager:owner:workspace${past ? "past" : "home"}:${targetGuildId}:${page + 1}`).setLabel("Next").setStyle(ButtonStyle.Secondary).setDisabled(base.components.at(-1)?.components?.[1]?.data?.disabled === true)
+    );
+    components.push(nav);
+  }
+  return { content: "", embeds: [embed], components, allowedMentions: emptyMentions };
+}
+
 async function handle(i) {
   const parts = (i.customId || '').split(':');
   if (parts[0] !== 'harmony-manager' || parts[1] !== 'owner') return false;
   try {
     await authorize(i.client, i.guildId, i.user.id);
     const [, , action, arg, value] = parts;
+    if (["workspacehome", "workspacepast"].includes(action)) {
+      await authorize(i.client, arg, i.user.id);
+      await i.update(workspaceHome(i.guildId, arg, { past: action === "workspacepast", page: Number(value) || 0 }));
+      return true;
+    }
     const editor = () => require('./radarDiscord').entryReview;
     if (action === 'open') { await i.reply({ ...home(arg, i.guildId), flags: MessageFlags.Ephemeral }); return true; }
     if (['home', 'past'].includes(action)) { await i.update(home(arg, i.guildId, { past: action === 'past', page: Number(value) || 0 })); return true; }
@@ -192,6 +220,7 @@ async function handle(i) {
       const removed = await scheduler().cancelHarmonyOneOffEvent({ guildId: arg, eventId, cancelledBy: i.user.id, client: i.client, guild });
       if (!removed.handled) throw new Error('Use Settings → Cancel Event for this event’s existing recurrence controls.');
       await scheduler().refreshConfiguredScheduleManagers(guild).catch(() => {});
+      await scheduler().refreshConfiguredOwnerEventWorkspace(i.guild).catch(() => {});
       await i.editReply({ content: 'Event deleted.', embeds: [], components: [] }); return true;
     }
     throw new Error('This calendar control is unavailable.');
@@ -201,4 +230,4 @@ async function handle(i) {
     return true;
   }
 }
-module.exports = { authorize, radarContext, destinations, validateDraft, inputFor, publish, refresh, label, time, eventPayload, suggestions, home, handle };
+module.exports = { authorize, radarContext, destinations, validateDraft, inputFor, publish, refresh, label, time, eventPayload, suggestions, home, workspaceHome, handle };

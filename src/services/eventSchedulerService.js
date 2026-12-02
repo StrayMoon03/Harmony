@@ -1318,6 +1318,46 @@ function upcomingCalendarEvents(guildId, calendarType, now = new Date()) {
     .filter((event) => isUpcomingCalendarEvent(event, now));
 }
 
+
+async function installOwnerEventWorkspace(guild, channel) {
+  if (!channel?.isTextBased()) throw new Error("Choose a text channel for the Owner Event Workspace.");
+  const permissions = channel.permissionsFor(guild.members.me);
+  if (!permissions?.has(PermissionFlagsBits.ViewChannel) || !permissions?.has(PermissionFlagsBits.SendMessages) || !permissions?.has(PermissionFlagsBits.EmbedLinks)) {
+    throw new Error("Harmony needs View Channel, Send Messages, and Embed Links in the Owner Event Workspace channel.");
+  }
+  const ownerCalendar = require("./ownerCalendarService");
+  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
+  if (!target || target.guildId === guild.id) throw new Error("Configure Harmony Radar's calendar target before installing the standalone Owner Event Workspace.");
+  const payload = ownerCalendar.workspaceHome(guild.id, target.guildId);
+  const existing = store.getOwnerWorkspace(guild.id);
+  let message = existing?.owner_workspace_channel_id === channel.id && existing?.owner_workspace_message_id
+    ? await channel.messages.fetch(existing.owner_workspace_message_id).catch(() => null)
+    : null;
+  if (message) await message.edit(payload);
+  else message = await channel.send(payload);
+  store.setOwnerWorkspace(guild.id, channel.id, message.id);
+  if (existing?.owner_workspace_channel_id && existing.owner_workspace_channel_id !== channel.id && existing.owner_workspace_message_id) {
+    const oldChannel = guild.channels.cache.get(existing.owner_workspace_channel_id) || await guild.channels.fetch(existing.owner_workspace_channel_id).catch(() => null);
+    const oldMessage = oldChannel?.isTextBased() ? await oldChannel.messages.fetch(existing.owner_workspace_message_id).catch(() => null) : null;
+    if (oldMessage) await oldMessage.delete().catch(() => {});
+  }
+  return { channelId: channel.id, messageId: message.id };
+}
+
+async function refreshConfiguredOwnerEventWorkspace(guild) {
+  const existing = store.getOwnerWorkspace(guild.id);
+  if (!existing?.owner_workspace_channel_id || !existing?.owner_workspace_message_id) return null;
+  const channel = guild.channels.cache.get(existing.owner_workspace_channel_id) || await guild.channels.fetch(existing.owner_workspace_channel_id).catch(() => null);
+  if (!channel?.isTextBased()) return null;
+  const message = await channel.messages.fetch(existing.owner_workspace_message_id).catch(() => null);
+  if (!message) return null;
+  const ownerCalendar = require("./ownerCalendarService");
+  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
+  if (!target || target.guildId === guild.id) return null;
+  await message.edit(ownerCalendar.workspaceHome(guild.id, target.guildId));
+  return { channelId: channel.id, messageId: message.id };
+}
+
 async function installScheduleManagers(guild) {
   store.ensureDefaultCalendarEventTitles(guild.id, "community");
   const settings = store.getCalendarChannels(guild.id);
@@ -4413,6 +4453,8 @@ module.exports = {
   publishMonthlyCalendar,
   refreshPublishedCalendar,
   installScheduleManagers,
+  installOwnerEventWorkspace,
+  refreshConfiguredOwnerEventWorkspace,
   refreshConfiguredScheduleManagers,
   managerPanelPayload,
   managerPanelContent,
