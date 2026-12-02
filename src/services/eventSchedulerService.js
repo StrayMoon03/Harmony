@@ -129,7 +129,7 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:candidate-inbox`).setLabel(pendingDiscoveryLabel(guildId)).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`${prefix}:discovery-status`).setLabel("📊 Discovery Status").setStyle(ButtonStyle.Secondary),
       roomLinkEntry,
-    ), ownerCalendarWorkspaceRow(calendarType)];
+    )];
   }
   return [row];
 }
