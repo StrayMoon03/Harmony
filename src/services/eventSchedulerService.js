@@ -120,7 +120,7 @@ function managerPanelComponents(calendarType, guildId = null) {
       new ButtonBuilder().setCustomId(`${prefix}:findnative`).setLabel("🔎 Find Discord Event").setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`${prefix}:birthdays`).setLabel("🎂 Birthdays").setStyle(ButtonStyle.Primary),
       roomLinkEntry,
-    ), ownerCalendarWorkspaceRow(calendarType)];
+    )];
   }
   if (calendarType === "stray_kids") {
     return [row, new ActionRowBuilder().addComponents(
@@ -131,14 +131,7 @@ function managerPanelComponents(calendarType, guildId = null) {
       roomLinkEntry,
     ), ownerCalendarWorkspaceRow(calendarType)];
   }
-  return [row, ownerCalendarWorkspaceRow(calendarType)];
-}
-
-function ownerCalendarWorkspaceRow(calendarType) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`harmony-manager:owner:open:${calendarType}`)
-      .setLabel("📅 Owner Event Workspace").setStyle(ButtonStyle.Secondary),
-  );
+  return [row];
 }
 
 function managerCalendarType(value) {
