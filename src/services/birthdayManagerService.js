@@ -691,6 +691,15 @@ async function handleBirthdayManagerInteraction(interaction, action) {
       return true;
     }
     const currentBias = normalizeBiases(profile?.biases_json || profile?.bias);
+    if (mode === "add" && currentBias.length) {
+      // Welcome Pass is the source of truth for the normal birthday flow.
+      // Reuse the bias already saved for this member instead of asking the
+      // owner to enter the same information again. The separate Manage
+      // Member Bias control remains available for deliberate overrides.
+      saveSession(interaction, { memberId, mode, selectedBiases: currentBias });
+      await interaction.showModal(profileEditModal("birthdayadd", memberId, profile));
+      return true;
+    }
     saveSession(interaction, { memberId, mode, selectedBiases: currentBias });
     await interaction.update(memberBiasPrompt(mode, memberId, currentBias));
     return true;

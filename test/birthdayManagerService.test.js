@@ -103,6 +103,55 @@ test("member selection routes Manage Birthday through the existing profile store
   assert.equal(profile.bias, "Still deciding");
 });
 
+test("Manage Birthday reuses an existing Welcome Pass bias instead of asking the owner again", async () => {
+  const guildId = `birthday-welcome-pass-bias-${Date.now()}`;
+  const memberId = "welcome-pass-birthday-member";
+  birthdayStore.upsertBirthdayProfile({
+    guildId,
+    userId: memberId,
+    birthdayMmdd: "12-03",
+    birthdayName: "Birthday STAY",
+    bias: "Hyunjin",
+  });
+
+  const selected = fakeInteraction("birthdaymember", guildId, true, {}, {
+    kind: "user",
+    values: [memberId],
+    customId: "harmony-manager:community:birthdaymember:add",
+  });
+  await handleBirthdayManagerInteraction(selected, "birthdaymember");
+
+  assert.ok(selected.modal, "saved Welcome Pass bias should go directly to birthday details");
+  assert.equal(selected.modal.toJSON().custom_id, `harmony-manager:community:birthdayaddmodal:${memberId}`);
+
+  const submit = fakeInteraction("birthdayaddmodal", guildId, true, {
+    __modal: true,
+    birthday: "12-03",
+    name: "Kris Test",
+  }, {
+    kind: "modal",
+    customId: selected.modal.data.custom_id,
+    guild: {
+      members: {
+        fetch: async () => ({
+          id: memberId,
+          displayName: "Kris Test",
+          user: { bot: false },
+          roles: { cache: { has: () => false }, add: async () => {}, remove: async () => {} },
+          guild: { id: guildId, roles: { cache: new Map(), fetch: async () => null } },
+        }),
+      },
+    },
+  });
+  await handleEventSchedulerInteraction(submit);
+
+  const profile = birthdayStore.getBirthdayProfile(guildId, memberId);
+  assert.equal(profile.birthday_mmdd, "12-03");
+  assert.equal(profile.birthday_name, "Kris Test");
+  assert.equal(profile.bias, "Hyunjin");
+  assert.deepEqual(JSON.parse(profile.biases_json), ["Hyunjin"]);
+});
+
 test("member bias can be managed without birthday opt-in or a birthday profile", async () => {
   const guildId = `birthday-independent-bias-${Date.now()}`;
   const member = {
