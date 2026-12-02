@@ -61,3 +61,14 @@ test("unapproved, unverified and synthetic envelopes never enter workspace", () 
   assert.throws(() => inbox.importApproved("harmony", envelope({ verification: { status: "needs_verification", checked_at: null, unknowns: ["time"] }, discovery_id: "bad-2" })), /needs verification/);
   assert.throws(() => inbox.importApproved("harmony", envelope({ synthetic: true, discovery_id: "bad-3" })), /Synthetic/);
 });
+
+
+test("workspace exposes waiting Tracker event as a selectable approval, not a calendar event", () => {
+  const body = owner.workspaceHome("harmony", "youtiful", { now: new Date("2026-12-02T12:00:00Z") });
+  const rows = body.components.map(row => row.toJSON());
+  const tracker = rows.flatMap(row => row.components || []).find(component => component.custom_id === "harmony-manager:owner:tracker:youtiful");
+  assert.ok(tracker);
+  assert.equal(tracker.options[0].value, "tracker-event-1");
+  assert.match(tracker.options[0].label, /updated/);
+  assert.equal(getDb().prepare("SELECT COUNT(*) n FROM scheduled_events").get().n, 0);
+});
