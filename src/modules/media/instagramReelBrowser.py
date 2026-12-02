@@ -15,7 +15,7 @@ DIAGNOSTIC_KEYS = (
     "requestedPageConfirmed", "loginRoute", "checkpointRoute",
     "inspectResponseSeen", "responseJsonParsed", "responseJsonFailed",
     "exactRecordSeen", "exactVideoDeclared", "allowedVideoCandidateSeen",
-    "scriptJsonParsed", "scriptJsonFailed", "helperCompleted",
+    "scriptJsonParsed", "scriptJsonFailed", "helperCompleted", "sessionPass",
 )
 
 
@@ -164,17 +164,26 @@ def load_cookies(filename):
             or c.domain.endswith(".instagram.com")]
 
 
+def parse_args(argv):
+    """Return (url, use_session). The login is only used when --session is passed."""
+    args = [arg for arg in argv[1:] if arg != "--session"]
+    return args[0], "--session" in argv[1:]
+
+
 def main(signals):
     from playwright.sync_api import sync_playwright
     signals["playwrightImported"] = True
-    code = reel_code(sys.argv[1])
+    url, use_session = parse_args(sys.argv)
+    signals["sessionPass"] = use_session
+    code = reel_code(url)
     result = None
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(**chromium_launch_kwargs(playwright))
         signals["browserLaunched"] = True
         try:
             context = browser.new_context()
-            filename = os.environ.get("INSTAGRAM_COOKIES")
+            # Logged-out by default; Harmony's session is only loaded on --session.
+            filename = os.environ.get("INSTAGRAM_COOKIES") if use_session else None
             if filename:
                 try:
                     signals["sessionCookieFileExpiry"] = cookie_expiry_state(filename, "sessionid")

@@ -269,6 +269,37 @@ class ExactReelTests(unittest.TestCase):
         self.assertNotIn("TOKEN", text)
         self.assertNotIn("https://", text)
 
+    def run_main_with_cookie_file(self, argv):
+        filename = self.cookie_jar(4102444800)
+        sync = MagicMock()
+        browser = sync.return_value.__enter__.return_value.chromium.launch.return_value
+        context = browser.new_context.return_value
+        page = context.new_page.return_value
+        page.goto.side_effect = RuntimeError("stop after cookies")
+        signals = {}
+        with patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(sync_playwright=sync)}), patch.dict(reel.os.environ, {"INSTAGRAM_COOKIES": filename}), patch.object(reel.sys, "argv", argv):
+            with self.assertRaises(RuntimeError):
+                reel.main(signals)
+        return context, signals
+
+    def test_default_pass_is_logged_out_and_never_loads_the_session(self):
+        context, signals = self.run_main_with_cookie_file(["helper", "https://www.instagram.com/reel/EXACT/"])
+        context.add_cookies.assert_not_called()
+        self.assertFalse(signals["sessionPass"])
+        self.assertNotIn("cookieCount", signals)
+        self.assertNotIn("cookiesLoaded", signals)
+
+    def test_session_flag_loads_the_session(self):
+        context, signals = self.run_main_with_cookie_file(["helper", "https://www.instagram.com/reel/EXACT/", "--session"])
+        context.add_cookies.assert_called_once()
+        self.assertTrue(signals["sessionPass"])
+        self.assertTrue(signals["cookiesLoaded"])
+
+    def test_parse_args_separates_url_from_session_flag(self):
+        self.assertEqual(reel.parse_args(["helper", "https://x/"]), ("https://x/", False))
+        self.assertEqual(reel.parse_args(["helper", "https://x/", "--session"]), ("https://x/", True))
+        self.assertEqual(reel.parse_args(["helper", "--session", "https://x/"]), ("https://x/", True))
+
     def test_safe_path_drops_query_string(self):
         self.assertEqual(reel.safe_path("https://www.instagram.com/reel/EXACT/?signed=TOKEN"), "/reel/EXACT/")
         self.assertEqual(reel._short_text("  Instagram  title  ", 100), "Instagram title")
