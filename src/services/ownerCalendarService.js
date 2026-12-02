@@ -148,7 +148,7 @@ function home(calendarType, guildId, { now = new Date(), past = false, page = 0 
 
 function workspaceHome(contextGuildId, targetGuildId, { now = new Date(), past = false, page = 0 } = {}) {
   const base = home("stray_kids", targetGuildId, { now, past, page });
-  const embed = EmbedBuilder.from(base.embeds[0]).setTitle("📅 OWNER EVENT WORKSPACE · STRAY KIDS CALENDAR");
+  const embed = new EmbedBuilder(base.embeds[0].toJSON()).setTitle("📅 OWNER EVENT WORKSPACE · STRAY KIDS CALENDAR");
   const components = [];
   const primary = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("harmony-manager:owner:add:stray_kids").setLabel("+ Add Event").setStyle(ButtonStyle.Primary),
