@@ -6,8 +6,13 @@ const { managerPanelContent } = require("../src/services/eventSchedulerService")
 test("registers the guided Harmony scheduler command", () => {
   const json = command.data.toJSON();
   assert.equal(json.name, "harmony-schedule");
-  assert.deepEqual(json.options.map((option) => option.name), ["create", "list", "cancel", "update", "setup-calendar", "calendar", "setup-manager", "event-titles"]);
+  assert.deepEqual(json.options.map((option) => option.name), ["create", "list", "cancel", "update", "setup-calendar", "calendar", "setup-manager", "setup-owner-workspace", "event-titles"]);
   const setupManager = json.options.find((option) => option.name === "setup-manager");
+  const setupOwnerWorkspace = json.options.find((option) => option.name === "setup-owner-workspace");
+  assert.deepEqual(setupOwnerWorkspace.options.map((option) => option.name), ["channel"]);
+  assert.equal(setupOwnerWorkspace.options[0].required, true);
+  assert.deepEqual(setupOwnerWorkspace.options[0].channel_types, [0, 5]);
+  assert.match(setupOwnerWorkspace.description, /Harmony server/);
   assert.deepEqual(setupManager.options.map((option) => option.name), ["control-channel", "reconciliation-channel"]);
   assert.equal(setupManager.options[0].required, true);
   assert.equal(setupManager.options[1].required, false);
