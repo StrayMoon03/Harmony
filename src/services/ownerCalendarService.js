@@ -159,6 +159,14 @@ function workspaceHome(contextGuildId, targetGuildId, { now = new Date(), past =
     new ButtonBuilder().setCustomId(`harmony-manager:owner:workspace${past ? "home" : "past"}:${targetGuildId}:${page}`).setLabel(past ? "Upcoming Events" : "Past Events").setStyle(ButtonStyle.Secondary)
   );
   components.push(primary);
+  const trackerRows = trackerInbox.waiting(contextGuildId).slice(0, 25);
+  if (trackerRows.length) components.push(new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder().setCustomId(`harmony-manager:owner:tracker:${targetGuildId}`).setPlaceholder("Tracker approvals waiting")
+      .addOptions(trackerRows.map(row => {
+        const event = JSON.parse(row.event_json);
+        return { label: p.clip(event.title || row.discovery_id, 100), description: p.clip(`${event.original_timing?.date || "Date needed"} · Tracker rev ${row.revision}`, 100), value: row.discovery_id };
+      }))
+  ));
   const eventSelect = base.components.find(row => row.components?.some(component => component.data?.custom_id?.startsWith("harmony-manager:owner:view:")));
   if (eventSelect) components.push(eventSelect);
   if (base.components.length > 2) {
@@ -187,6 +195,14 @@ async function handle(i) {
     if (['home', 'past'].includes(action)) { await i.update(home(arg, i.guildId, { past: action === 'past', page: Number(value) || 0 })); return true; }
     if (action === 'settings') { await i.update({ content: 'Calendar Settings and existing discovery review', embeds: [], components: [...scheduler().managerPanelComponents(arg, i.guildId), new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`harmony-manager:owner:home:${arg}`).setLabel('Calendar').setStyle(ButtonStyle.Secondary))], allowedMentions: emptyMentions }); return true; }
     if (action === 'add') { await i.deferReply({ flags: MessageFlags.Ephemeral }); await editor().openManual(i, arg); return true; }
+    if (action === 'tracker') {
+      const trackerInbox = require("../stores/trackerWorkspaceStore");
+      const row = trackerInbox.get(i.guildId, i.values?.[0]);
+      if (!row || row.status !== "waiting") throw new Error("That Tracker approval is no longer waiting.");
+      await authorize(i.client, arg, i.user.id);
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      await editor().openTracker(i, row); return true;
+    }
     if (['suggestions', 'suggestionspage', 'suggestion'].includes(action)) {
       const settings = radarContext(i.guildId);
       if (!settings) throw new Error('No unique Radar inbox is connected to this calendar.');
