@@ -106,6 +106,23 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
       draft: { title: '', date: '', time: '', timezone: '', category: 'other', sourceUrl: '', description: '' } });
     await i.editReply(payload(s));
   }
+  async function openTracker(i, trackerRow) {
+    const envelope = JSON.parse(trackerRow.envelope_json), event = envelope.event;
+    const timing = event.original_timing || {}, viewing = event.viewing || {};
+    const evidenceUrl = (envelope.evidence || []).find(item => item?.url)?.url || envelope.owner_input?.source_url || viewing.links?.[0] || "";
+    const notes = [viewing.platform ? `Platform: ${viewing.platform}` : "", viewing.instructions || "", envelope.community?.recommendation || ""].filter(Boolean).join("\n");
+    const categoryMap = { livestream: "stream", stream: "stream", television: "appearance", tv: "appearance", appearance: "appearance", release: "release", concert: "concert" };
+    const s = await create(i, {
+      tracker: { discoveryId: trackerRow.discovery_id, revision: trackerRow.revision },
+      destination: "stay",
+      draft: {
+        title: p.clip(event.title, 120), date: timing.date || "", time: timing.start_time || "",
+        timezone: timing.start_time ? (timing.timezone || "") : "", category: categoryMap[String(event.type || "").toLowerCase()] || "other",
+        sourceUrl: evidenceUrl, description: p.clip(notes, 500)
+      }
+    });
+    await i.editReply(payload(s, `Approved in Event Tracker · revision ${trackerRow.revision}. Review here, then Add to Calendar when you are ready.`));
+  }
   async function openEvent(i, event) {
     if (event.event_end_at || (event.description || "").length > 500 || (event.title || "").length > 120 || (event.link || "").length > 512 || event.discord_event_id || event.recurrence_series_id || event.recurrence_rule || event.announcement_count || event.announcement_channel_id) {
       const panel = calendar.getManagerPanel(event.guild_id, event.calendar_type);
@@ -213,6 +230,6 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     }
     await i.update(payload(s)); return true;
   }
-  return { open, openManual, openEvent, handle };
+  return { open, openManual, openTracker, openEvent, handle };
 }
 module.exports = { createEntryReview };
