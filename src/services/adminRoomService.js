@@ -63,7 +63,6 @@ const ADMIN_CONTROLS = [
   ["status", "Status / Health", ButtonStyle.Primary],
   ["media", "Media & Errors", ButtonStyle.Secondary],
   ["countdown", "Concert Countdowns", ButtonStyle.Secondary],
-  ["events", "Owner Event Workspace", ButtonStyle.Primary],
 ];
 
 function buildHomeComponents() {
@@ -1348,7 +1347,7 @@ async function handleAdminRoomInteraction(interaction) {
     return true;
   }
   const [, action, parameter, panelId] = interaction.customId.split(":");
-  const panelActions = new Set(["guard", "guard-history-open", "welcome", "greetings", "members", "collections", "logs", "status", "media", "countdown", "events"]);
+  const panelActions = new Set(["guard", "guard-history-open", "welcome", "greetings", "members", "collections", "logs", "status", "media", "countdown"]);
   if (panelActions.has(action) && !(["guard", "welcome"].includes(action) && parameter === "ephemeral")) {
     if (!isActiveRoomPanel(interaction, interaction.message?.id)) {
       await interaction.reply({ content: "This Admin Room panel is no longer active. Use the current panel or ask an admin to install it.", flags: MessageFlags.Ephemeral });
@@ -1385,17 +1384,6 @@ async function handleAdminRoomInteraction(interaction) {
       const current = roomStore.getPanel(interaction.guildId);
       if (current?.enabled) await syncAdminRoom(interaction.guild, current);
     });
-    return true;
-  }
-  if (action === "events") {
-    const ownerCalendar = require("./ownerCalendarService");
-    const target = ownerCalendar.destinations(interaction.guildId).find((item) => item.key === "stay");
-    if (!target) {
-      await interaction.reply({ content: "The Stray Kids Calendar is not configured.", flags: MessageFlags.Ephemeral });
-      return true;
-    }
-    await ownerCalendar.authorize(interaction.client, target.guildId, interaction.user.id);
-    await interaction.reply({ ...ownerCalendar.home("stray_kids", target.guildId), flags: MessageFlags.Ephemeral });
     return true;
   }
   if (action === "countdown") {
