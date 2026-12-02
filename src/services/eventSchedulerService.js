@@ -1334,7 +1334,10 @@ async function installOwnerEventWorkspace(guild, channel) {
     const oldMessage = oldChannel?.isTextBased() ? await oldChannel.messages.fetch(existing.owner_workspace_message_id).catch(() => null) : null;
     if (oldMessage) await oldMessage.delete().catch(() => {});
   }
-  const payload = require("./ownerCalendarService").home("stray_kids", guild.id);
+  const ownerCalendar = require("./ownerCalendarService");
+  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
+  if (!target || target.guildId === guild.id) throw new Error("Configure Harmony Radar's calendar target before installing the standalone Owner Event Workspace.");
+  const payload = ownerCalendar.workspaceHome(guild.id, target.guildId);
   if (message) await message.edit(payload);
   else message = await channel.send(payload);
   store.setOwnerWorkspace(guild.id, channel.id, message.id);
@@ -1348,7 +1351,10 @@ async function refreshConfiguredOwnerEventWorkspace(guild) {
   if (!channel?.isTextBased()) return null;
   const message = await channel.messages.fetch(existing.owner_workspace_message_id).catch(() => null);
   if (!message) return null;
-  await message.edit(require("./ownerCalendarService").home("stray_kids", guild.id));
+  const ownerCalendar = require("./ownerCalendarService");
+  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
+  if (!target || target.guildId === guild.id) return null;
+  await message.edit(ownerCalendar.workspaceHome(guild.id, target.guildId));
   return { channelId: channel.id, messageId: message.id };
 }
 
