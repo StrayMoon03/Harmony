@@ -60,14 +60,12 @@ async function edit(f, body, values) {
 const entry = { title: 'SUIATSU — Commemorative Merchandise Online Sales', date: '2026-11-20', time: '13:00', timezone: 'Asia/Tokyo', description: 'Online sales begin for SUIATSU release commemorative merchandise.' };
 test.after(async () => { await translation.whenIdle(); closeDb(); });
 
-test('Schedule Manager Owner Event Workspace opens privately through the preserved manager route', async () => {
+test('Schedule Manager panels do not contain legacy Owner Event Workspace buttons', () => {
   const f = fixture();
-  const opened = await interact(f, 'harmony-manager:owner:open:stray_kids');
-  assert.ok(opened.body.embeds);
-  assert.match(opened.body.embeds[0].toJSON().title, /STRAY KIDS CALENDAR/);
-  assert.equal(opened.body.flags, 64);
-  assert.ok(components(opened.body).some(button => button.custom_id === 'harmony-manager:owner:add:stray_kids'));
-  assert.equal(f.messages.length, 0, 'opening the workspace sends no public message');
+  for (const calendarType of ['stray_kids', 'community']) {
+    const ids = scheduler.managerPanelComponents(calendarType, f.guild.id).flatMap(row => row.toJSON().components).map(component => component.custom_id);
+    assert.ok(!ids.some(id => id?.startsWith('harmony-manager:owner:open:')));
+  }
 });
 
 
