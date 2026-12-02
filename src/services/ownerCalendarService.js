@@ -220,6 +220,7 @@ async function handle(i) {
       const removed = await scheduler().cancelHarmonyOneOffEvent({ guildId: arg, eventId, cancelledBy: i.user.id, client: i.client, guild });
       if (!removed.handled) throw new Error('Use Settings → Cancel Event for this event’s existing recurrence controls.');
       await scheduler().refreshConfiguredScheduleManagers(guild).catch(() => {});
+      await scheduler().refreshConfiguredOwnerEventWorkspace(i.guild).catch(() => {});
       await i.editReply({ content: 'Event deleted.', embeds: [], components: [] }); return true;
     }
     throw new Error('This calendar control is unavailable.');
