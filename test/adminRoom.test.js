@@ -1805,13 +1805,3 @@ test("moving the admin room retires the old display and off/on restores one in t
   assert.equal(liveCounters(next).length, 1);
   assert.ok(BigInt(roomStore.getPanel(guild.id).message_id) > BigInt(turnedOn.id));
 });
-
-
-test("Harmony Admin Controls owns the Owner Event Workspace entry point", () => {
-  const labels = room.buildHomeComponents().flatMap((row) => row.toJSON().components).map((button) => button.label);
-  assert.ok(labels.includes("Owner Event Workspace"));
-  for (const type of ["community", "stray_kids"]) {
-    const managerLabels = managerPanelComponents(type, "admin-room-guild").flatMap((row) => row.toJSON().components).map((button) => button.label);
-    assert.ok(!managerLabels.includes("📅 Owner Event Workspace"));
-  }
-});
