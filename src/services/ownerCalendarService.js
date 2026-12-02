@@ -148,7 +148,10 @@ function home(calendarType, guildId, { now = new Date(), past = false, page = 0 
 
 function workspaceHome(contextGuildId, targetGuildId, { now = new Date(), past = false, page = 0 } = {}) {
   const base = home("stray_kids", targetGuildId, { now, past, page });
+  const trackerInbox = require("../stores/trackerWorkspaceStore");
+  const trackerWaiting = trackerInbox.waitingCount(contextGuildId);
   const embed = new EmbedBuilder(base.embeds[0].toJSON()).setTitle("📅 OWNER EVENT WORKSPACE · STRAY KIDS CALENDAR");
+  if (trackerWaiting) embed.setDescription(`**TRACKER APPROVALS WAITING · ${trackerWaiting}**\nApproved in the Event Tracker and waiting for your final calendar review. Nothing here is published automatically.\n\n${embed.data.description || ""}`);
   const components = [];
   const primary = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("harmony-manager:owner:add:stray_kids").setLabel("+ Add Event").setStyle(ButtonStyle.Primary),
