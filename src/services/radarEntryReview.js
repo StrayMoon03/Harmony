@@ -216,6 +216,10 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
           s.outcome = { kind: 'event', guildId: target.id, calendarType: e.calendar_type, record: e };
           await owner.refresh(i.client, target, e, latest.event_date);
         } else s.outcome = await owner.publish(i.client, i.guildId, i.user.id, s.draft, s.destination, s.discovery?.guild_id, s.discovery?.id);
+        if (s.tracker) {
+          const trackerInbox = require("../stores/trackerWorkspaceStore");
+          trackerInbox.markPublished(i.guildId, s.tracker.discoveryId, s.outcome.record.id);
+        }
         s.draft = eventDraft(s.outcome.record); s.completed = true;
         const workspaceGuild = i.client.guilds.cache.get(i.guildId) || await i.client.guilds.fetch(i.guildId).catch(() => null);
         if (workspaceGuild) await scheduler().refreshConfiguredOwnerEventWorkspace(workspaceGuild).catch(() => {});
