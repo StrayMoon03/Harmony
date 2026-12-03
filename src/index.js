@@ -86,6 +86,7 @@ const {
 } = require("./services/eventSchedulerService");
 const { startCalendarDiscovery } = require("./services/calendarDiscoveryService");
 const { startTrackerBridgeReceiver } = require("./services/trackerBridgeReceiver");
+const { startTrackerBridgePreflight } = require("./services/trackerBridgePreflight");
 
 const commands = [
   forgetShareCommand,
@@ -154,6 +155,7 @@ async function registerGuildCommands(guild) {
 
 client.once("clientReady", async () => {
   console.log(`💜 Harmony is online as ${client.user.username}!`);
+  startTrackerBridgePreflight(client);
   startTrackerBridgeReceiver();
 
   // Remove stale global copies left by earlier deployments. Harmony now
