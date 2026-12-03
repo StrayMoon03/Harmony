@@ -84,6 +84,60 @@ async function publish(client, contextGuildId, actorId, draft, destination, rada
   await refresh(client, resolvedGuild, result.record);
   return result;
 }
+// Tracker identity/revision is the durable publication key, never editable draft text.
+async function publishTracker(client, context, actor, draft, destination, tracker, action = 'publish') {
+  const inbox = require('../stores/trackerWorkspaceStore');
+  await authorize(client, context, actor);
+  let row = inbox.get(context, tracker.discoveryId);
+  if (!row || row.revision !== tracker.revision) throw new Error('Tracker revision changed. Reopen it before saving.');
+  let linked = inbox.linkedEvent(row);
+  if (row.calendar_event_id && !linked) throw new Error('The linked event is missing. It was not recreated.');
+  const target = linked ? { guildId: linked.guild_id, calendarType: linked.calendar_type } : destinations(context).find(t => t.key === destination);
+  if (!target) throw new Error('Choose a configured calendar.');
+  const guild = await authorize(client, target.guildId, actor);
+  const current = () => {
+    const value = inbox.get(context, tracker.discoveryId);
+    if (!value || value.revision !== tracker.revision) throw new Error('Tracker revision changed. Reopen it before saving.');
+    if (value.status !== 'published' && tracker.eventHash && radar.hash(inbox.linkedEvent(value)) !== tracker.eventHash) throw new Error('The calendar event changed. Reopen it before saving.');
+    return value;
+  };
+  row = current();
+  linked = inbox.linkedEvent(row);
+  if (linked && (linked.guild_id !== target.guildId || linked.calendar_type !== target.calendarType)) throw new Error('The calendar destination changed. Reopen this Tracker item.');
+  if (row.status === 'published') return { kind: 'event', ...target, record: linked, replayed: true };
+  const cancelled = inbox.isCancellation(JSON.parse(row.envelope_json));
+  if (cancelled !== (action !== 'publish')) throw new Error('This Tracker cancellation needs an explicit cancellation decision.');
+  if (linked && tracker.eventHash && radar.hash(linked) !== tracker.eventHash) throw new Error('The calendar event changed. Reopen it before saving.');
+  // Complex linked events keep their established Settings/recurrence workflow.
+  if (action !== 'keep' && linked && (linked.discord_event_id || linked.recurrence_series_id || linked.recurrence_rule || linked.event_end_at || linked.announcement_count || linked.announcement_channel_id)) throw new Error('Use Calendar Settings for this linked event’s Discord, recurrence or reminder controls. The Tracker item remains waiting.');
+  let result;
+  const finish = outcome => inbox.markPublished(context, tracker.discoveryId, outcome.record?.id || null, tracker.revision);
+  if (cancelled) {
+    if (!['cancel', 'keep'].includes(action)) throw new Error('Confirm cancellation or keep the event.');
+    result = inbox.transaction(() => {
+      current();
+      if (action === 'cancel' && linked && !linked.cancelled_at) calendar.cancelOneOffEvent(target.guildId, linked.id, actor, { withinTransaction: true });
+      const outcome = { kind: 'event', ...target, record: linked ? inbox.linkedEvent(row) : null };
+      finish(outcome); return outcome;
+    });
+  } else {
+    const input = inputFor(draft, actor, `tracker:${context}:${tracker.discoveryId}:${tracker.revision}`);
+    if (linked) {
+      if (linked.cancelled_at) throw new Error('This calendar event was cancelled. It was not recreated.');
+      result = inbox.transaction(() => {
+        current();
+        const event = calendar.updateEvent(target.guildId, linked.id, { title: input.title, event_date: input.proposedEventDate,
+          event_at: input.proposedEventAt, event_timezone: input.proposedEventTimezone, timezone: input.proposedEventTimezone,
+          all_day: input.proposedEventAt ? 0 : 1, category: draft.category, description: input.submittedNote, link: input.sourceUrl || '' });
+        const outcome = { kind: 'event', ...target, record: event }; finish(outcome); return outcome;
+      });
+    } else {
+      result = calendar.publishOwnerEntry({ ...target, input, actorId: actor, onSaved: outcome => { current(); finish(outcome); } });
+    }
+  }
+  if (result.record) await refresh(client, guild, result.record, linked?.event_date);
+  return result;
+}
 async function refresh(client, guild, event, previousDate = null) {
   const tasks = [scheduler().refreshConfiguredScheduleManagers(guild), scheduler().refreshPublishedCalendar(client, guild.id, event.calendar_type, event.event_date)];
   if (previousDate && previousDate !== event.event_date) tasks.push(scheduler().refreshPublishedCalendar(client, guild.id, event.calendar_type, previousDate));
@@ -164,7 +218,7 @@ function workspaceHome(contextGuildId, targetGuildId, { now = new Date(), past =
     new StringSelectMenuBuilder().setCustomId(`harmony-manager:owner:tracker:${targetGuildId}`).setPlaceholder("Tracker approvals waiting")
       .addOptions(trackerRows.map(row => {
         const event = JSON.parse(row.event_json);
-        return { label: p.clip(event.title || row.discovery_id, 100), description: p.clip(`${event.original_timing?.date || "Date needed"} · Tracker rev ${row.revision}`, 100), value: row.discovery_id };
+        return { label: p.clip((trackerInbox.isCancellation(JSON.parse(row.envelope_json)) ? "CANCELLED · " : "") + (event.title || row.discovery_id), 100), description: p.clip(`${event.original_timing?.date || "Date needed"} · Tracker rev ${row.revision}`, 100), value: row.discovery_id };
       }))
   ));
   const eventSelect = base.components.find(row => row.components?.some(component => component.data?.custom_id?.startsWith("harmony-manager:owner:view:")));
@@ -198,7 +252,7 @@ async function handle(i) {
     if (action === 'tracker') {
       const trackerInbox = require("../stores/trackerWorkspaceStore");
       const row = trackerInbox.get(i.guildId, i.values?.[0]);
-      if (!row || row.status !== "waiting") throw new Error("That Tracker approval is no longer waiting.");
+      if (!row || !["waiting", "cancelled"].includes(row.status)) throw new Error("That Tracker approval is no longer waiting.");
       await authorize(i.client, arg, i.user.id);
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       await editor().openTracker(i, row); return true;
@@ -249,4 +303,4 @@ async function handle(i) {
     return true;
   }
 }
-module.exports = { authorize, radarContext, destinations, validateDraft, inputFor, publish, refresh, label, time, eventPayload, suggestions, home, workspaceHome, handle };
+module.exports = { authorize, radarContext, destinations, validateDraft, inputFor, publish, publishTracker, refresh, label, time, eventPayload, suggestions, home, workspaceHome, handle };

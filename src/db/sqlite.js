@@ -600,6 +600,24 @@ function migrate(database) {
       PRIMARY KEY (context_guild_id, discovery_id)
     );
 
+    -- Immutable per-revision hashes/receipts outlive newer inbox revisions and
+    -- process restarts. Delivery retry state never drives calendar publication.
+    CREATE TABLE IF NOT EXISTS tracker_bridge_receipts (
+      context_guild_id TEXT NOT NULL,
+      discovery_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      envelope_sha256 TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      processed_at TEXT NOT NULL,
+      receipt_json TEXT,
+      uploaded_at TEXT,
+      PRIMARY KEY(context_guild_id, discovery_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS tracker_bridge_poll_state (
+      receiver_id TEXT PRIMARY KEY,
+      cursor_json TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tracker_workspace_waiting
       ON tracker_workspace_inbox (context_guild_id, status, updated_at);
 

@@ -384,3 +384,66 @@ test('Ignore refreshes existing Schedule Manager references without changing the
     assert.deepEqual(body.embeds, []);
   }
 });
+
+const trackerInbox = require('../src/stores/trackerWorkspaceStore');
+function trackerEnvelope(id, revision=1, event={}) {
+  return { schema_version:'1.0',record_type:'discovery_envelope',discovery_id:id,revision,synthetic:false,origin:'youtiful_stay_tracker',tracker_page_id:'page-test',research_state:'ready_for_import',verification:{status:'verified'},
+    event:{title:'Tracker broadcast',type:'livestream',status:'confirmed',original_timing:{date:'2099-12-20',start_time:'20:00',timezone:'Asia/Seoul'},...event},evidence:[],community:{},change:{kind:'initial'} };
+}
+const trackerOpen = (f,id) => interact(f, `harmony-manager:owner:tracker:${f.target.id}`, {values:[id]});
+test('Tracker revision 2 uses owner editor and updates SAME event; duplicate/stale clicks do not publish twice',async()=>{
+  const f=fixture(),id='tracker-update';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));
+  let body=(await trackerOpen(f,id)).body;body=(await send(f,body)).body;
+  const first=trackerInbox.get(f.guild.id,id), eventId=first.calendar_event_id;assert.equal(count(f.target.id),1);assert.equal(first.status,'published');
+  trackerInbox.importApproved(f.guild.id,trackerEnvelope(id,2,{title:'Rescheduled official broadcast',original_timing:{date:'2099-12-21',start_time:'21:00',timezone:'Asia/Seoul'}}));
+  body=(await trackerOpen(f,id)).body;assert.ok(components(body).some(c=>c.label==='Save Event Changes'));
+  body=await edit(f,body,{title:'Owner corrected title',date:'2099-12-22',time:'22:00',timezone:'Asia/Seoul',description:'Reviewed'});
+  const button=control(body,'send');await interact(f,button);await interact(f,button);
+  assert.equal(trackerInbox.get(f.guild.id,id).calendar_event_id,eventId);assert.equal(count(f.target.id),1);
+  const event=calendar.getEvent(f.target.id,eventId);assert.equal(event.title,'Owner corrected title');assert.equal(event.event_date,'2099-12-22');assert.equal(event.event_at,'2099-12-22T13:00:00.000Z');
+});
+test('Tracker publication linkage failure rolls back event creation and retry creates exactly one event',async t=>{
+  const f=fixture(),id='tracker-rollback';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));
+  let fail=true;const original=trackerInbox.markPublished;t.mock.method(trackerInbox,'markPublished',(...args)=>{if(fail){fail=false;throw new Error('Injected linkage failure');}return original(...args);});
+  const body=(await trackerOpen(f,id)).body;const first=await send(f,body);assert.match(first.body.embeds[0].toJSON().footer.text,/linkage failure/);
+  assert.equal(count(f.target.id),0);assert.equal(trackerInbox.get(f.guild.id,id).status,'waiting');
+  await send(f,first.body);assert.equal(count(f.target.id),1);assert.ok(trackerInbox.get(f.guild.id,id).calendar_event_id);
+});
+test('commit succeeded but response interrupted: edited retry/restart reuses durable Tracker relationship',async t=>{
+  const f=fixture(),id='tracker-after-commit';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));
+  let fail=true;const original=calendar.publishOwnerEntry;t.mock.method(calendar,'publishOwnerEntry',args=>{const r=original(args);if(fail){fail=false;throw new Error('Response interrupted after commit');}return r;});
+  const body=(await trackerOpen(f,id)).body;const first=await send(f,body);assert.equal(count(f.target.id),1);
+  const row=trackerInbox.get(f.guild.id,id);assert.equal(row.status,'published');
+  closeDb();await owner.publishTracker(f.client,f.guild.id,'owner',{title:'Changed retry'},'harmony',{discoveryId:id,revision:1});
+  assert.equal(count(f.target.id),1);assert.equal(trackerInbox.get(f.guild.id,id).calendar_event_id,row.calendar_event_id);
+  assert.match(first.body.embeds[0].toJSON().footer.text,/interrupted/);
+});
+test('cancellation-like revision remains visible; only second explicit confirmation cancels SAME calendar event',async()=>{
+  const f=fixture(),id='tracker-cancel';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));await send(f,(await trackerOpen(f,id)).body);
+  const eventId=trackerInbox.get(f.guild.id,id).calendar_event_id;
+  const cancelled=trackerEnvelope(id,2,{status:'confirmed',original_timing:{}});cancelled.change={kind:'cancellation'};
+  trackerInbox.importApproved(f.guild.id,cancelled);assert.ok(trackerInbox.waiting(f.guild.id).some(r=>r.discovery_id===id));
+  assert.match(JSON.stringify(owner.workspaceHome(f.guild.id,f.target.id)),/CANCELLED/);
+  let body=(await trackerOpen(f,id)).body;assert.match(body.embeds[0].toJSON().description,/CANCELLED/);assert.equal(calendar.getEvent(f.target.id,eventId).cancelled_at,null);
+  assert.ok(!components(body).some(c=>c.custom_id?.includes(':send:')));
+  body=(await interact(f,control(body,'reviewcancel'))).body;assert.equal(calendar.getEvent(f.target.id,eventId).cancelled_at,null);
+  await interact(f,control(body,'confirmcancel'));assert.ok(getDb().prepare('SELECT cancelled_at FROM scheduled_events WHERE id=?').get(eventId).cancelled_at);
+  assert.equal(trackerInbox.get(f.guild.id,id).calendar_event_id,eventId);assert.equal(trackerInbox.get(f.guild.id,id).status,'published');
+});
+test('owner can keep existing calendar event after cancellation; stale revision cannot overwrite newer revision',async()=>{
+  const f=fixture(),id='tracker-keep';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));await send(f,(await trackerOpen(f,id)).body);
+  trackerInbox.importApproved(f.guild.id,trackerEnvelope(id,2,{status:'cancelled'}));let body=(await trackerOpen(f,id)).body;
+  const before=calendar.getEvent(f.target.id,trackerInbox.get(f.guild.id,id).calendar_event_id);
+  await interact(f,control(body,'keeptracker'));assert.deepEqual(calendar.getEvent(f.target.id,before.id),before);
+  trackerInbox.importApproved(f.guild.id,trackerEnvelope(id,3));body=(await trackerOpen(f,id)).body;
+  trackerInbox.importApproved(f.guild.id,trackerEnvelope(id,4));const r=await send(f,body);assert.match(r.body.embeds[0].toJSON().footer.text,/revision changed/i);
+  assert.equal(trackerInbox.get(f.guild.id,id).revision,4);assert.deepEqual(calendar.getEvent(f.target.id,before.id),before);
+});
+test('Tracker editor detects an external calendar edit during authorization and cannot overwrite it',async()=>{
+  const f=fixture(),id='tracker-concurrent';trackerInbox.importApproved(f.guild.id,trackerEnvelope(id));await send(f,(await trackerOpen(f,id)).body);
+  trackerInbox.importApproved(f.guild.id,trackerEnvelope(id,2));const body=(await trackerOpen(f,id)).body;
+  const row=trackerInbox.get(f.guild.id,id);
+  calendar.updateEvent(f.target.id,row.calendar_event_id,{title:'Concurrent owner correction'});
+  const r=await send(f,body);assert.match(r.body.embeds[0].toJSON().footer.text,/event changed/i);
+  assert.equal(calendar.getEvent(f.target.id,row.calendar_event_id).title,'Concurrent owner correction');assert.equal(trackerInbox.get(f.guild.id,id).status,'waiting');
+});
