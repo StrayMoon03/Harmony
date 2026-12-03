@@ -852,15 +852,15 @@ function cancelHarmonyOwnedRecurringOccurrence(guildId, eventId, cancelledBy = "
   }
 }
 
-function cancelOneOffEvent(guildId, eventId, cancelledBy) {
+function cancelOneOffEvent(guildId, eventId, cancelledBy, { withinTransaction = false } = {}) {
   const db = getDb();
   const now = new Date().toISOString();
-  db.exec("BEGIN IMMEDIATE");
+  if (!withinTransaction) db.exec("BEGIN IMMEDIATE");
   try {
     const event = db.prepare("SELECT * FROM scheduled_events WHERE id = ? AND guild_id = ? AND cancelled_at IS NULL")
       .get(eventId, guildId);
     if (!event) {
-      db.exec("COMMIT");
+      if (!withinTransaction) db.exec("COMMIT");
       return { event: null, changed: false };
     }
     db.prepare("UPDATE scheduled_events SET cancelled_at = ?, cancelled_by = ? WHERE id = ? AND guild_id = ? AND cancelled_at IS NULL")
@@ -873,10 +873,10 @@ function cancelOneOffEvent(guildId, eventId, cancelledBy) {
       db.prepare("UPDATE discord_event_reminders SET status = 'cancelled' WHERE guild_id = ? AND discord_event_id = ? AND status = 'pending'")
         .run(guildId, event.discord_event_id);
     }
-    db.exec("COMMIT");
+    if (!withinTransaction) db.exec("COMMIT");
     return { event: { ...event, cancelled_at: now, cancelled_by: cancelledBy }, changed: true };
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (!withinTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

@@ -45,7 +45,12 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     if (d.description) embed.addFields({ name: 'Notes', value: p.cardText(d.description, 500) });
     if (notice) embed.setFooter({ text: p.clip(notice, 500) });
     const rows = [];
-    if (!s.completed) {
+    if (s.trackerCancellation && !s.completed) {
+      embed.setDescription('Tracker reports this event CANCELLED. The existing calendar event is unchanged until you explicitly confirm.');
+      rows.push(new ActionRowBuilder().addComponents(
+        button(s, s.confirmCancellation ? 'confirmcancel' : 'reviewcancel', s.confirmCancellation ? 'Confirm Calendar Cancellation' : 'Review Cancellation', ButtonStyle.Danger).setDisabled(s.busy),
+        button(s, 'keeptracker', s.editEvent ? 'Keep Calendar Event' : 'Acknowledge Cancellation').setDisabled(s.busy), button(s, 'cancel', 'Close')));
+    } else if (!s.completed) {
       if (!s.editEvent) rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(id(s, 'destination')).setPlaceholder('Destination calendar')
         .setDisabled(s.busy || s.frozen).addOptions(s.destinations.map(t => ({ label: t.label, value: t.key, default: t.key === s.destination })))));
       rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(id(s, 'type')).setPlaceholder('Category')
@@ -106,6 +111,30 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
       draft: { title: '', date: '', time: '', timezone: '', category: 'other', sourceUrl: '', description: '' } });
     await i.editReply(payload(s));
   }
+  async function openTracker(i, trackerRow) {
+    const envelope = JSON.parse(trackerRow.envelope_json), event = envelope.event;
+    const timing = event.original_timing || {}, viewing = event.viewing || {};
+    const evidenceUrl = (envelope.evidence || []).find(item => item?.url)?.url || envelope.owner_input?.source_url || viewing.links?.[0] || "";
+    const notes = [viewing.platform ? `Platform: ${viewing.platform}` : "", viewing.instructions || "", envelope.community?.recommendation || ""].filter(Boolean).join("\n");
+    const categoryMap = { livestream: "stream", stream: "stream", television: "appearance", tv: "appearance", appearance: "appearance", release: "release", concert: "concert" };
+    const inbox = require('../stores/trackerWorkspaceStore');
+    const linked = inbox.linkedEvent(trackerRow);
+    if (trackerRow.calendar_event_id && !linked) throw new Error('The linked event is missing. It was not recreated.');
+    if (linked) await owner.authorize(i.client, linked.guild_id, i.user.id);
+    const s = await create(i, {
+      trackerCancellation: inbox.isCancellation(envelope), editEvent: linked,
+      ...(linked ? { destinations: [{ key: 'stay', label: owner.label({ calendarType: linked.calendar_type }), guildId: linked.guild_id, calendarType: linked.calendar_type }] } : {}),
+      tracker: { discoveryId: trackerRow.discovery_id, revision: trackerRow.revision, eventHash: linked ? store.hash(linked) : null },
+      destination: "stay",
+      draft: {
+        title: p.clip(event.title || linked?.title || "Tracker cancellation", 120), date: timing.date || linked?.event_date || "", time: timing.start_time || "",
+        timezone: timing.start_time ? (timing.timezone || "") : "", category: categoryMap[String(event.type || "").toLowerCase()] || "other",
+        sourceUrl: evidenceUrl, description: p.clip(notes, 500)
+      }
+    });
+    if (s.trackerCancellation && linked) s.draft = { ...eventDraft(linked), sourceUrl: evidenceUrl || linked.link || "" };
+    await i.editReply(payload(s, `Approved in Event Tracker · revision ${trackerRow.revision}. Review here, then Add to Calendar when you are ready.`));
+  }
   async function openEvent(i, event) {
     if (event.event_end_at || (event.description || "").length > 500 || (event.title || "").length > 120 || (event.link || "").length > 512 || event.discord_event_id || event.recurrence_series_id || event.recurrence_rule || event.announcement_count || event.announcement_channel_id) {
       const panel = calendar.getManagerPanel(event.guild_id, event.calendar_type);
@@ -117,7 +146,7 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     await i.editReply(payload(s));
   }
   async function handle(i) {
-    const match = /^harmony-radar:entry:(edit|save|type|destination|source|savesource|translate|send|remove|cancel|refresh):([a-f0-9]{24}):(\d+)$/.exec(i.customId || '');
+    const match = /^harmony-radar:entry:(edit|save|type|destination|source|savesource|translate|send|remove|cancel|refresh|reviewcancel|confirmcancel|keeptracker):([a-f0-9]{24}):(\d+)$/.exec(i.customId || '');
     if (!match) return false;
     const [, action, token, version] = match;
     const fail = content => i.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
@@ -132,7 +161,7 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
       }
     } catch (error) { await fail(error.message); return true; }
     s.expires = Date.now() + TTL;
-    if (['edit', 'save', 'type', 'destination', 'source', 'savesource', 'send'].includes(action) && Number(version) !== s.version) { await fail('This entry changed. Use its current controls.'); return true; }
+    if (['edit', 'save', 'type', 'destination', 'source', 'savesource', 'send', 'reviewcancel', 'confirmcancel', 'keeptracker'].includes(action) && Number(version) !== s.version) { await fail('This entry changed. Use its current controls.'); return true; }
     if (['edit', 'save', 'type', 'destination', 'source', 'savesource'].includes(action) && (s.busy || s.frozen || s.completed)) { await fail('This submission is already started or completed. Its saved values cannot be rewritten.'); return true; }
     if (action === 'edit' || action === 'source') {
       const modal = new ModalBuilder().setCustomId(id(s, action === 'edit' ? 'save' : 'savesource')).setTitle('Edit calendar event');
@@ -181,6 +210,20 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
         }
       } finally { s.translating = false; } return true;
     }
+    if (['reviewcancel', 'confirmcancel', 'keeptracker'].includes(action)) {
+      if (!s.trackerCancellation || s.completed || s.busy) { await fail('Use the current Tracker cancellation controls.'); return true; }
+      if (action === 'reviewcancel') { s.confirmCancellation = true; s.version++; await i.update(payload(s)); return true; }
+      if (action === 'confirmcancel' && !s.confirmCancellation) { await fail('Review cancellation before confirming.'); return true; }
+      s.busy = true;
+      try {
+        await i.deferUpdate();
+        await owner.publishTracker(i.client, i.guildId, i.user.id, s.draft, s.destination, s.tracker, action === 'confirmcancel' ? 'cancel' : 'keep');
+        s.completed = true;
+        await scheduler().refreshConfiguredOwnerEventWorkspace(i.guild).catch(() => {});
+        await i.editReply({ content: action === 'confirmcancel' ? 'Calendar cancellation confirmed.' : 'Tracker cancellation reviewed. Calendar unchanged.', embeds: [], components: [] });
+      } catch (error) { await i.editReply(payload(s, error.message)); } finally { s.busy = false; }
+      return true;
+    }
     if (action === 'send') {
       if (s.busy) { await fail('This event is being saved.'); return true; }
       if (s.completed) { await i.update(payload(s)); return true; }
@@ -188,7 +231,9 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
       s.busy = true;
       try {
         await i.deferUpdate();
-        if (s.editEvent) {
+        if (s.tracker) {
+          s.outcome = await owner.publishTracker(i.client, i.guildId, i.user.id, s.draft, s.destination, s.tracker);
+        } else if (s.editEvent) {
           const target = await owner.authorize(i.client, s.editEvent.guild_id, i.user.id);
           const latest = calendar.getEvent(target.id, s.editEvent.id);
           if (!latest || store.hash(latest) !== store.hash(s.editEvent)) throw new Error('This event changed. Reopen it before editing.');
@@ -213,6 +258,6 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     }
     await i.update(payload(s)); return true;
   }
-  return { open, openManual, openEvent, handle };
+  return { open, openManual, openTracker, openEvent, handle };
 }
 module.exports = { createEntryReview };

@@ -85,6 +85,7 @@ const {
   offerEventReminder,
 } = require("./services/eventSchedulerService");
 const { startCalendarDiscovery } = require("./services/calendarDiscoveryService");
+const { startTrackerBridgeReceiver } = require("./services/trackerBridgeReceiver");
 
 const commands = [
   forgetShareCommand,
@@ -153,6 +154,7 @@ async function registerGuildCommands(guild) {
 
 client.once("clientReady", async () => {
   console.log(`💜 Harmony is online as ${client.user.username}!`);
+  startTrackerBridgeReceiver();
 
   // Remove stale global copies left by earlier deployments. Harmony now
   // publishes one clean command set directly inside each server.
