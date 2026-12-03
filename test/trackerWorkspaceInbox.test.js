@@ -72,3 +72,25 @@ test("workspace exposes waiting Tracker event as a selectable approval, not a ca
   assert.match(tracker.options[0].label, /updated/);
   assert.equal(getDb().prepare("SELECT COUNT(*) n FROM scheduled_events").get().n, 0);
 });
+
+
+test("raw import binds SHA-256 to exact received bytes", () => {
+  const exact = JSON.stringify(envelope({ discovery_id: "raw-1" }), null, 2) + "\n";
+  const result = inbox.importApprovedRaw("harmony", exact);
+  const expected = require("node:crypto").createHash("sha256").update(Buffer.from(exact, "utf8")).digest("hex");
+  assert.equal(result.record.envelope_sha256, expected);
+  assert.equal(result.record.envelope_json, exact);
+});
+
+test("published Tracker identity reopens on a newer revision instead of duplicating", () => {
+  inbox.importApproved("harmony", envelope({ discovery_id: "revision-after-publish" }));
+  inbox.markPublished("harmony", "revision-after-publish", 42);
+  const revised = envelope({ discovery_id: "revision-after-publish", revision: 2,
+    event: { title: "Official livestream — rescheduled" },
+    change: { kind: "reschedule", supersedes_revision: 1, description: "Official schedule changed" } });
+  const result = inbox.importApproved("harmony", revised);
+  assert.equal(result.outcome, "imported");
+  assert.equal(result.record.status, "waiting");
+  assert.equal(result.record.calendar_event_id, 42);
+  assert.equal(inbox.waiting("harmony").filter(row => row.discovery_id === "revision-after-publish").length, 1);
+});
