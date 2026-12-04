@@ -3,7 +3,7 @@
 const { cardText, preview, cleanTitle, candidateTiming, clip, formatDate } = require('./radarPresentation');
 const { calendarPrefill, validDate, validInstant } = require('./radarCalendarPrefill');
 const { localToUtc } = require('./eventSchedulerService');
-const { extractSourceTiming, easternFor } = require('./radarActionableTiming');
+const { extractSourceTiming, easternFor, isEventStart } = require('./radarActionableTiming');
 const PREVIEW_LIMIT = 360;
 const SOURCE_NAMES = { 'youtube-uploads': 'Official Stray Kids YouTube',
   'jype-notice': 'JYPE Notice', 'sony-info': 'Sony Music Japan', 'sony-japan-info': 'Sony Music Japan' };
@@ -76,33 +76,30 @@ function statusFor(date, time, timezone, meaning, now) {
   return 'Date has passed';
 }
 function calendarDetails(discovery, source, now) {
-  const original = (source?.title || discovery.title || '') + '\n' + (source?.summary || discovery.summary || '');
-  const informationalPrefill = (d, s) => {
-    const regular = calendarPrefill(d, s);
-    if (regular.date) return regular;
-    const originalEntries = extractSourceTiming(source || s).entries;
-    const entries = extractSourceTiming({ ...source, ...s }).entries.filter(e =>
-      originalEntries.some(original => original.date === e.date && original.subject === e.subject));
-    return entries.length === 1 ? { date: entries[0].date, time: entries[0].time, timezone: entries[0].timezone } : regular;
-  };
-  const evidence = candidateTiming(original); // unchanged extraction; original source only
+  // Only original event-start evidence may enter the event preview. Never
+  // reparse presentation-labelled lines: a replay/deadline could become Release/Event.
+  const eventEntries = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary })
+    .entries.filter(isEventStart);
   const confirmed = validDate(discovery.event_date) || validInstant(discovery.event_at);
-  const prefill = informationalPrefill(discovery, source);
-  const matching = evidence.filter(line => informationalPrefill({}, { title: '', summary: line }).date === prefill.date);
-  const entries = confirmed ? [{ ...prefill, line: matching.length === 1 ? matching[0] : null }]
-    : evidence.length ? evidence.map(line => ({ ...informationalPrefill({}, { title: '', summary: line }), line })) : [{ date: '', time: '', timezone: '', line: null }];
+  const prefill = calendarPrefill(discovery, source);
+  const matching = eventEntries.filter(entry => entry.date === prefill.date);
+  const entries = confirmed ? [{ ...prefill, purpose: matching.length === 1 ? matching[0] : null }]
+    : eventEntries.length ? eventEntries.map(entry => ({ ...entry, purpose: entry }))
+      : [{ date: '', time: '', timezone: '', purpose: null }];
   const published = publicationDate(source?.published_at);
   const contentPublished = source?.provider === 'youtube-uploads' && published &&
     (validInstant(source.published_at) ? Date.parse(source.published_at) <= now.getTime() : published <= now.toISOString().slice(0, 10));
-  const lines = entries.slice(0, 3).map(entry => {
-    const meaning = dateMeaning(entry.line, original);
+  return entries.slice(0, 3).map(entry => {
+    const purpose = entry.purpose;
+    const label = purpose && candidateTiming(purpose.evidence).find(line => line.startsWith(purpose.subject + ':'));
+    const meaning = !purpose ? 'Not determined' : label ? dateMeaning(label, purpose.evidence) : purpose.subject;
     const status = !entry.date && contentPublished ? 'Already published' : statusFor(entry.date, entry.time, entry.timezone, meaning, now);
     return [`Date: ${readableDate(entry.date)}`, `Time: ${timeLabel(entry.time, entry.timezone)}`,
       `Date means: ${meaning}`, `Status: ${status}`,
       ...(!entry.date && contentPublished ? ['Calendar relevance: Content is already published; calendar timing still needs confirmation.'] : [])].join('\n');
-  });
-  return lines.join('\n\n');
+  }).join('\n\n');
 }
+
 function channelView(discovery, source, view, translation, now = new Date()) {
   const selected = sourceText(discovery, source, view, translation);
   const published = publicationDate(source?.published_at);

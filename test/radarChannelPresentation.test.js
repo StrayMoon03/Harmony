@@ -192,7 +192,8 @@ test('date meaning uses its own source sentence and competing meanings stay unre
   const f = fixture('jype-notice', { title: 'Album and concert details', summary: 'Concert event date: December 20, 2026. Album release: January 15, 2027. Application deadline: November 20, 2026 at 23:59 KST.' });
   const details = calendarArea(f);
   assert.match(details, /Date means: Concert/); assert.match(details, /Date means: Album release/);
-  assert.match(details, /Date means: Application deadline/); assert.match(details, /Status: Deadline has passed/);
+  assert.doesNotMatch(details, /Date means: Application deadline|Date: November 20/);
+  assert.match(validate(discord.payload(f.discovery, f.sources())).fields[0].value, /Application deadline: Nov 20/);
   // Multiple date choices remain the owner's decision, not a first-date prefill.
   assert.deepEqual(modalValues(discord.calendarModal(f.discovery)), { date: '', time: '', timezone: '' });
   const sameDay = fixture('sony-info', { title: 'Details', summary: 'Release: January 15, 2027. Event date: January 15, 2027.' });
@@ -244,7 +245,7 @@ test('past release and future concert statuses rely on source dates, not publica
   for (const [summary, status] of [
     ['Single release: November 17, 2026.', 'Already released'],
     ['Concert event date: December 20, 2026 at 20:00 KST.', 'Upcoming'],
-    ['Application deadline: November 17, 2026 at 23:59 KST.', 'Deadline has passed'],
+    ['Application deadline: November 17, 2026 at 23:59 KST.', 'No calendar date identified yet'],
   ]) {
     const f = fixture('jype-notice', { title: 'Official details', summary, publishedAt: '2026-11-01' });
     assert.ok(calendarArea(f).includes('Status: ' + status));

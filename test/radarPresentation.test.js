@@ -985,8 +985,11 @@ test("cached translated card fixes labels without modifying originals, decisions
   await discord.syncRadarChannel(f.client, s.guild_id);
   const embed = f.sent[0].embeds[0];
   const timing = timingData(discovery, store.supportingSources(discovery.id));
-  assert.match(timing, /Date means: Application deadline/);
-  assert.match(timing, /Time: 11:59 PM/);
+  assert.doesNotMatch(timing, /Date means: Application deadline|Date: November 15/);
+  assert.doesNotMatch(timing, /Time: 11:59 PM/); // Deadline cannot prefill event preview.
+  const fields = embed.fields.map(field => field.value).join(" ");
+  assert.match(fields, /Application deadline: Nov 15, 2026/);
+  assert.match(fields, /Application deadline: 11:59 PM/);
   assert.match(timing, /Date: November 25, 2026/);
   assert.match(timing, /Date means: Album release/);
   assert.match(timing, /Date: December 20, 2026/);

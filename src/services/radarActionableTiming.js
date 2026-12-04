@@ -128,6 +128,36 @@ function easternFor(date,time,timezone) {
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'}).formatToParts(new Date(instant)).map(p=>[p.type,p.value]));
   return {date:`${p.year}-${p.month}-${p.day}`,time:`${p.hour}:${p.minute}`,zone:p.timeZoneName,instant};
 }
+function isEventStart(entry) {
+  return entry.kind === 'event' || (entry.kind === 'window' && entry.endDate === entry.date &&
+    ['Event', 'Broadcast', 'Livestream', 'Appearance', 'Premiere', 'Listening party'].includes(entry.subject));
+}
+// A repeated generic Event label is not a second candidate for the exact same
+// start/window. Preserve distinct purposes and all contradictory timing. Within
+// compatible descriptions, prefer the specific label and retain both excerpts.
+function deduplicateTiming(entries) {
+  const buckets = new Map();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.date, entry.time, entry.timezone, entry.kind,
+      entry.endDate, entry.endTime, entry.endTimezone]);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(entry);
+  }
+  return [...buckets.values()].flatMap(bucket => {
+    const subjects = [...new Set(bucket.map(e => e.subject))];
+    const specific = subjects.filter(subject => subject !== 'Event');
+    const activity = new Set(['Event', 'Broadcast', 'Livestream', 'Appearance', 'Premiere', 'Listening party']);
+    const compatible = bucket.every(isEventStart) && subjects.every(s => activity.has(s)) &&
+      (specific.length <= 1 || specific.every(s => ['Broadcast', 'Livestream'].includes(s)));
+    const groups = compatible ? [bucket] : subjects.map(subject => bucket.filter(e => e.subject === subject));
+    return groups.map(group => {
+      const preferred = group.find(e => e.subject === 'Livestream') ||
+        group.find(e => e.subject !== 'Event') || group[0];
+      return { ...preferred, rescheduled: group.some(e => e.rescheduled),
+        evidence: [...new Set(group.map(e => e.evidence))].join('\n') };
+    });
+  });
+}
 function extractSourceTiming(source={}) {
   const meta=metadata(source),body=typeof meta.timingText==='string'?meta.timingText:String(source.summary||'');
   const title=String(source.title||''),text=title+'\n'+body;
@@ -162,7 +192,7 @@ function extractSourceTiming(source={}) {
     const localMeanings=tokens.map((t,i)=>{
       const after=clause.slice(t.end,tokens[i+1]?.index).replace(WEEKDAY,'').trim();
       const before=clause.slice(tokens[i-1]?.end||0,t.index);
-      return /^(?:に\s*)?(?:発売|リリース|발매)/i.test(after)||/(?:Release(?: date)?|発売日|발매일)\s*[:：]?\s*$/i.test(before) ? meaning('Release') : semantic;
+      return semantic.base !== 'Replay' && (/^(?:に\s*)?(?:発売|リリース|발매)/i.test(after)||/(?:Release(?: date)?|発売日|발매일)\s*[:：]?\s*$/i.test(before)) ? meaning('Release') : semantic;
     });
     if(tokens.length>1&&!window&&semantic.transactional&&/\bevent\s+(?:on|date)|開催日|방송일/i.test(clause)) {uncertain=true;continue;}
     const times=tokens.map((t,i)=>{
@@ -208,7 +238,7 @@ function extractSourceTiming(source={}) {
     const known=new Set(entries.flatMap(e=>[e.date,e.endDate].filter(Boolean)));
     if(unknownDates.some(d=>!d||!known.has(d))) uncertain=true;
   }
-  const unique=[...new Map(entries.map(e=>[JSON.stringify([e.date,e.time,e.timezone,e.kind,e.subject,e.endDate,e.endTime]),e])).values()];
+  const unique=deduplicateTiming(entries);
   return {entries:unique,uncertain,incomplete:false,openings,closings};
 }
-module.exports={extractSourceTiming,instantFor,easternFor,validDate,MAX_TEXT};
+module.exports={extractSourceTiming,instantFor,easternFor,validDate,MAX_TEXT,isEventStart};

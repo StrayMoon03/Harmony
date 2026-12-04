@@ -139,3 +139,49 @@ Existing baseline failures concern calendar review approval/count/panel refresh,
 owner-corrected legacy handoff, a SQLite null-prototype row assertion and an old
 Radar reclassification fixture. They remain visible in the test results and are
 not hidden or fixed as unrelated cleanup.
+
+## Q review follow-up — PR #363
+
+Both concerns in Q's review of head `7f106b2d777e52da965cc3865a1d37770f7971f0`
+were reproduced before the correction: the initial focused reproduction had
+5 failing cases (deadline preview and repeated Event/Broadcast/Livestream timing).
+The replay-deadline negative control already passed; additional coverage also
+found and prevents a Replay release phrase being upgraded to an actual release.
+
+1. Event preview now consumes original structured event-start entries directly,
+   using the same `isEventStart` predicate as calendar prefill. It no longer
+   reparses presentation-labelled lines or falls back to an arbitrary sole
+   extracted entry. Deadline/application/replay source timing remains visible,
+   purpose-labelled, in the compact Radar card; it cannot become a date/time
+   suggestion in the event review preview. Existing owner-confirmed timing and
+   valid event starts remain authoritative. Same-day show windows retain their
+   established start suggestion; transactional/replay windows do not.
+2. Deduplication groups identical date/time/zone/kind/end timing before resolving
+   compatible contextual labels. A generic Event plus one specific activity,
+   or Broadcast plus Livestream, yields one specific candidate with both evidence
+   excerpts retained. Release, application/deadline, replay, cancellation and
+   competing specific purposes stay separate. Different dates, times, zones,
+   window endpoints and end zones are never collapsed. Rescheduling evidence is
+   retained, and no underlying observation or owner decision is rewritten.
+
+`test/radarTimingReview.test.js`: 19 passed, 0 failed/skipped. Cases include both
+review concerns in both title/body orders, replay-only and deadline-only preview,
+confirmed owner timing, actual event preview, distinct dates/clocks/zones/purposes,
+and preserved evidence/rescheduling. Existing tests now explicitly distinguish
+purpose-labelled source information from actual event-start preview values.
+
+No owner approval, calendar publication, bridge, polling, classification,
+translation, source-adapter, configuration or production-data changes are part
+of this follow-up. Return to Q for final approval; do not merge or deploy.
+
+Executed follow-up validation (sequential):
+
+- New review file: `node --test --test-concurrency=1 test/radarTimingReview.test.js`
+  — 19 passed, 0 failed, 0 skipped.
+- Focused Radar scope including review, extraction, presentation, eligibility,
+  entry review and existing Radar tests: 352 total, 348 passed, 4 failed, 0 skipped.
+- Full `node --test --test-concurrency=1`: 1,361 total, 1,352 passed, 9 failed,
+  0 skipped.
+- Fresh isolated previous-PR-head baseline: 1,342 total, 1,333 passed, 9 failed,
+  0 skipped. Exact failure-name sets match. All 19 added tests pass.
+- `git diff --check` and syntax checks of all three changed service files pass.
