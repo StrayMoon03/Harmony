@@ -51,7 +51,7 @@ for (const [name, summary, visible] of [
   ['invalid date', 'Event date: 2026-02-30.', true],
   ['yearless date', 'Event date: November 30.', true],
   ['partial date', 'Event date: 2026-11.', true],
-  ['shortened endpoint', 'Applications: November 20, 2026 – 30.', true],
+  ['same-month abbreviated endpoint', 'Applications: November 20, 2026 – 30.', false],
   ['year-crossing shared year unclear', 'Applications: December 20 – January 5, 2027.', true],
   ['reverse range', 'Ticket sales: December 20, 2026 – November 30, 2026.', true],
   ['mixed publication and activity', 'Published November 20, 2026 with an event announcement.', true],

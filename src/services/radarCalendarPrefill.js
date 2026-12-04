@@ -1,4 +1,4 @@
-const { candidateTiming } = require("./radarPresentation");
+const { extractSourceTiming, instantFor, isEventStart } = require("./radarActionableTiming");
 const { validTimezone } = require("./eventSchedulerService");
 
 function validDate(value) {
@@ -16,7 +16,8 @@ function validInstant(value) {
 }
 
 // Suggestions only. Never write extracted timing to Radar or calendar storage.
-// Publication timestamps and translations are deliberately not input evidence.
+// Original publication context may resolve a nearby year; it never supplies an event date.
+// Translations are never timing evidence.
 function calendarPrefill(discovery, source) {
   const result = { date: validDate(discovery.event_date) ? discovery.event_date : "", time: "",
     timezone: discovery.event_timezone && validTimezone(discovery.event_timezone) ? discovery.event_timezone : "" };
@@ -33,31 +34,20 @@ function calendarPrefill(discovery, source) {
     }
     return result;
   }
-  // Multiple independently labelled dates require the owner's choice.
-  const evidence = candidateTiming((source?.title || discovery.title || "") + "\n" + (source?.summary || discovery.summary || ""));
-  if (evidence.length !== 1) return result;
-  const text = evidence[0];
-  let match = text.match(/\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|(?:(\d{4})年(\d{1,2})月(\d{1,2})日)/u);
-  if (match) {
-    const [year, month, day] = match[1] ? match.slice(1, 4) : match.slice(4, 7);
-    result.date = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-  } else {
-    match = text.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\b/i);
-    if (match) {
-      const month = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"].indexOf(match[1].toLowerCase()) + 1;
-      result.date = `${match[3]}-${String(month).padStart(2, "0")}-${match[2].padStart(2, "0")}`;
-    }
+  // Only a single unambiguous event start can populate the event editor.
+  // Applications, sale windows, replay periods and deadlines remain separate evidence.
+  const evidence = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary });
+  const events = evidence.entries.filter(isEventStart);
+  if (evidence.uncertain || events.length !== 1) return result;
+  const event = events[0];
+  result.date = event.date;
+  result.time = event.time || "";
+  result.timezone = event.timezone || "";
+  // A source-zone DST fold/gap cannot silently select an instant for the owner.
+  if (result.time && result.timezone && !instantFor(result.date, result.time, result.timezone)) {
+    result.time = "";
   }
-  if (!validDate(result.date)) return { date: "", time: "", timezone: "" };
-  const time = text.match(/\b(\d{1,2}):(\d{2})\s*(AM|PM)?\b/i);
-  if (time) {
-    let hour = Number(time[1]);
-    if (time[3] && (hour < 1 || hour > 12)) return result;
-    if (time[3]) hour = hour % 12 + (/pm/i.test(time[3]) ? 12 : 0);
-    if (hour < 24 && Number(time[2]) < 60) result.time = `${String(hour).padStart(2, "0")}:${time[2]}`;
-  }
-  const zones = [...text.matchAll(/\b(JST|KST|UTC)\b/g)].map(match => ({ JST: "Asia/Tokyo", KST: "Asia/Seoul", UTC: "UTC" })[match[1]]);
-  if (!result.timezone && new Set(zones).size === 1) result.timezone = zones[0];
+
   return result;
 }
 

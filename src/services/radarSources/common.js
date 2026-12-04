@@ -21,6 +21,18 @@ function plainText(html) {
   $("p,div,li").append(" ");
   return $.root().text().normalize("NFC").replace(/\s+/gu, " ").trim();
 }
+// Retain announcement row/section boundaries for deterministic timing only.
+// Existing plainText, body digest, discovery identity and display cleanup stay unchanged.
+function timingContent(html) {
+  const $ = cheerio.load(String(html || ""));
+  $("script,style,noscript").remove();
+  $("br").replaceWith("\n");
+  $("td,th").append(" | ");
+  $("p,div,li,tr,h1,h2,h3,h4").append("\n");
+  const text = $.root().text().normalize("NFC").split(/\n/)
+    .map(line => line.replace(/[^\S\n]+/gu, " ").replace(/\s*\|\s*$/, "").trim()).filter(Boolean).join("\n");
+  return { timingText: text.slice(0, 60000), timingIncomplete: text.length > 60000 };
+}
 function contentDigest(text) {
   return createHash("sha256").update(String(text).normalize("NFC").replace(/\s+/gu, " ").trim()).digest("hex");
 }
@@ -81,4 +93,4 @@ function conditionalHeaders(source) {
   if (source.last_modified) headers["if-modified-since"] = source.last_modified;
   return headers;
 }
-module.exports = { workBudget, publicUrl, plainText, contentLinks, contentDigest, requestText, conditionalHeaders };
+module.exports = { workBudget, publicUrl, plainText, timingContent, contentLinks, contentDigest, requestText, conditionalHeaders };

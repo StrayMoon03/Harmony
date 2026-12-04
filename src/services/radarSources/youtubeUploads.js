@@ -26,6 +26,8 @@ function parseFeed(xml, channelId = accountId) {
       summary: String(entry["media:group"]?.["media:description"] || ""),
       publishedAt: validTimestamp(entry.published), updatedAt: validTimestamp(entry.updated),
       metadata: {
+        timingText: String(entry["media:group"]?.["media:description"] || "").slice(0, 60000),
+        timingIncomplete: String(entry["media:group"]?.["media:description"] || "").length > 60000,
         channelId, links: ["https://www.youtube.com/watch?v=" + id],
         images: [publicUrl(entry["media:group"]?.["media:thumbnail"]?.["@_url"])].filter(Boolean),
         bodyHash: contentDigest(entry["media:group"]?.["media:description"] || ""),

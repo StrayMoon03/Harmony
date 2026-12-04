@@ -1,4 +1,4 @@
-const { plainText, publicUrl, contentLinks, contentDigest, requestText, workBudget } = require("./common");
+const { plainText, timingContent, publicUrl, contentLinks, contentDigest, requestText, workBudget } = require("./common");
 const cheerio = require("cheerio");
 const ORIGIN = "https://www.sonymusic.co.jp";
 const url = ORIGIN + "/json/v2/artist/StrayKids/information/start/0/count/20";
@@ -23,7 +23,7 @@ function parsePage(text) {
       aliases: ["https://www.straykidsjapan.com/info/archive/?" + id],
       title: plainText(entry.title), summary: plainText(article),
       publishedAt: /^\d{4}\.\d{2}\.\d{2}$/.test(entry.date || "") ? entry.date.replaceAll(".", "-") : null,
-      metadata: { sourceCategory: entry.category || null, images, links, bodyHash: contentDigest(plainText(article)) },
+      metadata: { ...timingContent(article), sourceCategory: entry.category || null, images, links, bodyHash: contentDigest(plainText(article)) },
     };
   });
   return { items, total: payload.total_count };

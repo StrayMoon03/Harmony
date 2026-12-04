@@ -10,7 +10,7 @@ const calendarStore = require("../stores/eventSchedulerStore");
 const { calendarPrefill, validDate } = require("./radarCalendarPrefill");
 
 const presentation = require("./radarPresentation");
-const { channelView, sourceUrl } = require("./radarChannelPresentation");
+const { channelView, sourceUrl, compactTiming } = require("./radarChannelPresentation");
 const translation = require("./radarTranslationService");
 const { classifyObservation } = require("./radarClassification");
 const { eligibility } = require("./radarInboxEligibility");
@@ -34,11 +34,9 @@ function payload(discovery, sources, options = {}) {
       .setStyle(ButtonStyle.Secondary).setDisabled(view.language === "Translation pending"));
   const card = channelView(discovery, source, view, currentTranslation, options.now);
   if (card.url) controls.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Original Source").setURL(card.url));
-  const suggested = calendarPrefill(discovery, source);
   const embed = new EmbedBuilder().setTitle(card.title).setAuthor({ name: "🔎 RADAR" })
     .setColor(discovery.review_state === "Watching" ? 0xfee75c : 0x5865f2)
-    .addFields({ name: "Date", value: suggested.date ? presentation.formatDate(suggested.date) : "Date needed", inline: true },
-      { name: "Time", value: suggested.time ? `${suggested.time} · ${suggested.timezone || "Time zone not known"}` : discovery.event_date && !discovery.event_at ? "All Day" : "Not known", inline: true },
+    .addFields(...compactTiming(discovery, source),
       { name: "Category", value: presentation.cardText(discovery.category || "Unknown", 80), inline: true },
       { name: "Source", value: card.source });
   if (discovery.handoff_result) {
