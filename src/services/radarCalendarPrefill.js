@@ -1,4 +1,5 @@
 const { extractSourceTiming, instantFor, isEventStart } = require("./radarActionableTiming");
+const { relevantTiming } = require("./radarContent");
 const { validTimezone } = require("./eventSchedulerService");
 
 function validDate(value) {
@@ -37,7 +38,7 @@ function calendarPrefill(discovery, source) {
   // Only a single unambiguous event start can populate the event editor.
   // Applications, sale windows, replay periods and deadlines remain separate evidence.
   const evidence = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary });
-  const events = evidence.entries.filter(isEventStart);
+  const events = relevantTiming(source || { title: discovery.title, summary: discovery.summary }, evidence.entries).filter(isEventStart);
   if (evidence.uncertain || events.length !== 1) return result;
   const event = events[0];
   result.date = event.date;

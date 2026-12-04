@@ -1,3 +1,4 @@
+const { contentIdentity, hasScheduledTiming } = require("./radarContent");
 const { cleanContent } = require("./radarPresentation");
 // Classification scans retained source context, independently of card sentence
 // selection/length. Bound raw input before cleanup to cap work on long articles.
@@ -51,7 +52,9 @@ function classifyObservation(source, item) {
   // Only a canonical video URL proves primary video identity in Phase 1A.
   const primaryVideo = extractYouTubeId(item.url);
   const correlationKey = primaryVideo ? "youtube:" + primaryVideo : null;
-  const potential = ["Event", "Release", "Appearance", "Ticketing", "Pop-up", "Merch / Sale"].includes(category);
+  const original = { ...item, provider: source.provider };
+  const content = contentIdentity(original);
+  const potential = content.isContent ? hasScheduledTiming(original) : ["Event", "Release", "Appearance", "Ticketing", "Pop-up", "Merch / Sale"].includes(category);
   return {
     category, confidence: matched || source.provider === "youtube-uploads" ? "rule-based" : "uncertain",
     correlationKey, members: MEMBERS.filter(([, pattern]) => pattern.test(title)).map(([name]) => name),

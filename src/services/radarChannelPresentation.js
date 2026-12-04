@@ -4,6 +4,7 @@ const { cardText, preview, cleanTitle, candidateTiming, clip, formatDate } = req
 const { calendarPrefill, validDate, validInstant } = require('./radarCalendarPrefill');
 const { localToUtc } = require('./eventSchedulerService');
 const { extractSourceTiming, easternFor, isEventStart } = require('./radarActionableTiming');
+const { relevantTiming } = require('./radarContent');
 const PREVIEW_LIMIT = 360;
 const SOURCE_NAMES = { 'youtube-uploads': 'Official Stray Kids YouTube',
   'jype-notice': 'JYPE Notice', 'sony-info': 'Sony Music Japan', 'sony-japan-info': 'Sony Music Japan' };
@@ -78,8 +79,8 @@ function statusFor(date, time, timezone, meaning, now) {
 function calendarDetails(discovery, source, now) {
   // Only original event-start evidence may enter the event preview. Never
   // reparse presentation-labelled lines: a replay/deadline could become Release/Event.
-  const eventEntries = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary })
-    .entries.filter(isEventStart);
+  const original = source || { title: discovery.title, summary: discovery.summary };
+  const eventEntries = relevantTiming(original, extractSourceTiming(original).entries).filter(isEventStart);
   const confirmed = validDate(discovery.event_date) || validInstant(discovery.event_at);
   const prefill = calendarPrefill(discovery, source);
   const matching = eventEntries.filter(entry => entry.date === prefill.date);
@@ -118,7 +119,7 @@ function compactTiming(discovery, source) {
   const canonical = validDate(discovery.event_date) || validInstant(discovery.event_at);
   const suggested = calendarPrefill(discovery, source);
   const evidence = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary });
-  const entries = canonical ? [{ ...suggested, label: 'Event', kind: 'event' }] : evidence.entries;
+  const entries = canonical ? [{ ...suggested, label: 'Event', kind: 'event' }] : relevantTiming(source || { title: discovery.title, summary: discovery.summary }, evidence.entries);
   if (!entries.length) return [
     { name: 'Date', value: 'Date needed', inline: true },
     { name: 'Time', value: 'Not known', inline: true },

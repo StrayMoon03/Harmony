@@ -6,6 +6,7 @@ const radar = require('../stores/radarStore');
 const { resolveAdminCapabilities } = require('./operationsStatusService');
 const p = require('./radarPresentation');
 const { eligibility, operatingDay } = require('./radarInboxEligibility');
+const { contentIdentity, hasScheduledTiming } = require('./radarContent');
 const scheduler = () => require('./eventSchedulerService');
 const emptyMentions = { parse: [] };
 const LABELS = { stay: 'Youtiful STAY Calendar', harmony: 'Harmony Server Calendar' };
@@ -168,7 +169,14 @@ function eventPayload(event, prefix = 'harmony-manager:owner') {
 }
 function suggestions(guildId, { now = new Date() } = {}) {
   const settings = radarContext(guildId);
-  return settings ? radar.listDiscoveries(settings.guild_id).filter(d => ['Needs Review', 'Watching'].includes(d.review_state) && !d.handoff_result && eligibility(d, radar.supportingSources(d.id), { now }).visible) : [];
+  return settings ? radar.listDiscoveries(settings.guild_id).filter(d => {
+    if (!['Needs Review', 'Watching'].includes(d.review_state) || d.handoff_result) return false;
+    const sources = radar.supportingSources(d.id);
+    if (!eligibility(d, sources, { now }).visible) return false;
+    // Surprise content remains in Radar with its manual Add action, but is not
+    // a calendar suggestion merely because a platform published a video.
+    return !sources.some(s => contentIdentity(s).isContent) || Boolean(d.event_date || d.event_at) || sources.some(hasScheduledTiming);
+  }) : [];
 }
 function home(calendarType, guildId, { now = new Date(), past = false, page = 0 } = {}) {
   const today = operatingDay(now);

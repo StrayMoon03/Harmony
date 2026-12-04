@@ -9,6 +9,7 @@ const { submitCalendarCandidate, localToUtc, validTimezone, refreshConfiguredSch
 const calendarStore = require("../stores/eventSchedulerStore");
 const { calendarPrefill, validDate } = require("./radarCalendarPrefill");
 
+const { contentLabel } = require("./radarContent");
 const presentation = require("./radarPresentation");
 const { channelView, sourceUrl, compactTiming } = require("./radarChannelPresentation");
 const translation = require("./radarTranslationService");
@@ -37,7 +38,7 @@ function payload(discovery, sources, options = {}) {
   const embed = new EmbedBuilder().setTitle(card.title).setAuthor({ name: "🔎 RADAR" })
     .setColor(discovery.review_state === "Watching" ? 0xfee75c : 0x5865f2)
     .addFields(...compactTiming(discovery, source),
-      { name: "Category", value: presentation.cardText(discovery.category || "Unknown", 80), inline: true },
+      { name: "Category", value: presentation.cardText(contentLabel(discovery, source), 80), inline: true },
       { name: "Source", value: card.source });
   if (discovery.handoff_result) {
     // Keep a successfully handled card until the owner explicitly removes it.
