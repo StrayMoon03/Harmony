@@ -637,7 +637,7 @@ test("Radar label and English announcement lead without technical review metadat
   assert.equal(embed.author.name, "🔎 RADAR");
   assert.equal(embed.title, "HAN announces a new song");
   assert.equal(embed.description, undefined);
-  assert.equal(embed.fields.find(f => f.name === "Date").value, "Date needed");
+  assert.equal(embed.fields.find(f => f.name === "Date").value, "Release: Nov 20, 2026");
   assert.equal(embed.fields.find(f => f.name === "Source").value, "Sony Music Japan");
   assert.deepEqual(embed.fields.map(f => f.name), ["Date", "Time", "Category", "Source"]);
   assert.equal(embed.footer, undefined);
@@ -738,7 +738,7 @@ function useWorker(t, worker) {
   for (const name of ["request", "current", "useful"]) t.mock.method(translation, name, worker[name]);
 }
 test("owner click translates once, edits the same message and preserves original/state/calendar relationships", async (t) => {
-  const s = source(); const { discovery } = ingest(s, item({ title: "新曲リリース", summary: "新曲を11月20日にリリースします。" }));
+  const s = source(); const { discovery } = ingest(s, item({ title: "新曲リリース", summary: "新曲を2027年11月20日にリリースします。" }));
   store.setReviewState(s.guild_id, discovery.id, "Watching");
   const worker = workerFor(translated); useWorker(t, worker);
   const f = fixture(s.guild_id); await discord.syncRadarChannel(f.client, s.guild_id);

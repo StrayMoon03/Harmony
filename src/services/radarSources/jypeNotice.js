@@ -1,5 +1,5 @@
 const cheerio = require("cheerio");
-const { publicUrl, plainText, contentLinks, contentDigest, requestText, workBudget } = require("./common");
+const { publicUrl, plainText, timingContent, contentLinks, contentDigest, requestText, workBudget } = require("./common");
 const ORIGIN = "https://straykids.jype.com";
 const key = "jype-notice";
 function parseListing(html) {
@@ -35,7 +35,7 @@ function parseDetail(html, entry) {
   const title = entry.title || $(".title, .tit").filter((_, el) => $(el).text().trim()).first().text().trim() || "JYPE announcement";
   return {
     ...entry, title, summary: plainText(content.html()),
-    metadata: { noticeNumber: entry.noticeNumber, images, links, bodyHash: contentDigest(plainText(content.html())) },
+    metadata: { ...timingContent(content.html()), noticeNumber: entry.noticeNumber, images, links, bodyHash: contentDigest(plainText(content.html())) },
   };
 }
 async function revisit(item, { fetchImpl, budget }) {

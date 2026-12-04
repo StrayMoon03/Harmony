@@ -1,0 +1,46 @@
+[
+  {
+    "id": "sony-588646",
+    "source_url": "https://www.sonymusic.co.jp/artist/StrayKids/info/588646",
+    "captured": "2026-12-04",
+    "note": "Short original title and timing-section excerpts; omissions are not joined into a fabricated sentence. No timezone is stated in these excerpts.",
+    "provider": "sony-info",
+    "authority": "official",
+    "published_at": "2026-11-17",
+    "title": "「Spotify x Stray Kids “SUIATSU” DEEP DIVE Listening Party」タワーレコード限定CD予約購入抽選の応募は、本日11月17日(火)23:59まで！",
+    "summary": "■日程\n2026年11月24日(火) 夜（約1時間のプログラムを予定）\n※ご当選者様にのみ開催時間の詳細をご案内いたします。\n<応募対象予約期間>\n2026年11月12日(木)12:00～11月17日(火)23:59まで\n2026年11月25日(水)発売"
+  },
+  {
+    "id": "sony-588379",
+    "source_url": "https://www.sonymusic.co.jp/artist/StrayKids/info/588379",
+    "captured": "2026-12-04",
+    "note": "Original timing-section excerpts, not a full article. Event time is intentionally unavailable; application times must not become event starts.",
+    "provider": "sony-info",
+    "authority": "official",
+    "published_at": "2026-11-09",
+    "title": "Stray Kids、JAPAN 4th Mini Album『SUIATSU』のリリースを記念して、「Spotify x Stray Kids “SUIATSU” DEEP DIVE Listening Party」の開催が決定！",
+    "summary": "■日程\n2026年11月24日(火) 夜（約1時間のプログラムを予定）\n※ご当選者様にのみ開催時間の詳細をご案内いたします。\n■応募期間 2026年11月9日(月)12:00～11月11日(水)23:59まで\n■応募期間 2026年11月12日(木)12:00～11月17日(火)23:59まで"
+  },
+  {
+    "id": "jype-1470",
+    "source_url": "https://straykids.jype.com/notice/b6bj5grg?NoticeNumber=1470",
+    "captured": "2026-12-04",
+    "note": "Original multilingual schedule excerpt. Only ticket times explicitly have KST; concert times must not inherit it.",
+    "provider": "jype-notice",
+    "authority": "official",
+    "published_at": "2026-11-24",
+    "title": "Stray Kids(스트레이 키즈) World Tour <RUN IT SEOUL SPECIAL>",
+    "summary": "2027.01.01 FRI 6PM\n2027.01.02 SAT 5PM\n티켓 오픈 | TICKET OPEN\n팬클럽 선예매 | Fanclub Presale\n국내 페이지 / Korean Reservation Page\n2026.12.07 (MON) 19:00-23:59 (KST)\n글로벌 페이지 / Global Reservation Page\n2026.12.08 (TUE) 19:00-23:59 (KST)\n일반예매 | General Sale\n2026.12.09 (WED) 19:00~ (KST)"
+  },
+  {
+    "id": "jype-1469",
+    "source_url": "https://straykids.jype.com/notice/348bwjlm?NoticeNumber=1469",
+    "captured": "2026-12-04",
+    "note": "Negative control: publication day exists but no actual event date/time is present in the text.",
+    "provider": "jype-notice",
+    "authority": "official",
+    "published_at": "2026-11-17",
+    "title": "아이엔 (Stray Kids) “NO RETURN” Released Online",
+    "summary": "아이엔 (Stray Kids) “NO RETURN”\nReleased Online"
+  }
+]

@@ -162,7 +162,7 @@ test('known album release date and missing time are explicit, publication is sec
   assert.match(details, /Date: January 15, 2027/); assert.match(details, /Time: Not announced/);
   assert.match(details, /Date means: Album release/); assert.match(details, /Status: Upcoming/);
   assert.deepEqual(e.fields.map(field => field.name), ['Date', 'Time', 'Category', 'Source']);
-  assert.equal(e.fields[0].value, 'Jan 15, 2027');
+  assert.equal(e.fields[0].value, 'Release: Jan 15, 2027');
   assert.deepEqual(modalValues(discord.calendarModal(f.discovery)), { date: '2027-01-15', time: '', timezone: '' });
   assert.ok(controls(body).some(button => button.label === 'Add to Calendar' && !button.disabled));
 });

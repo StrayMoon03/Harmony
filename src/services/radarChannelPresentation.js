@@ -1,8 +1,9 @@
 // Discord-only decision preview. Never use these display values to write a
 // calendar date, classify/correlate observations, or initiate translation.
-const { cardText, preview, cleanTitle, candidateTiming, clip } = require('./radarPresentation');
+const { cardText, preview, cleanTitle, candidateTiming, clip, formatDate } = require('./radarPresentation');
 const { calendarPrefill, validDate, validInstant } = require('./radarCalendarPrefill');
 const { localToUtc } = require('./eventSchedulerService');
+const { extractSourceTiming, easternFor } = require('./radarActionableTiming');
 const PREVIEW_LIMIT = 360;
 const SOURCE_NAMES = { 'youtube-uploads': 'Official Stray Kids YouTube',
   'jype-notice': 'JYPE Notice', 'sony-info': 'Sony Music Japan', 'sony-japan-info': 'Sony Music Japan' };
@@ -76,12 +77,20 @@ function statusFor(date, time, timezone, meaning, now) {
 }
 function calendarDetails(discovery, source, now) {
   const original = (source?.title || discovery.title || '') + '\n' + (source?.summary || discovery.summary || '');
+  const informationalPrefill = (d, s) => {
+    const regular = calendarPrefill(d, s);
+    if (regular.date) return regular;
+    const originalEntries = extractSourceTiming(source || s).entries;
+    const entries = extractSourceTiming({ ...source, ...s }).entries.filter(e =>
+      originalEntries.some(original => original.date === e.date && original.subject === e.subject));
+    return entries.length === 1 ? { date: entries[0].date, time: entries[0].time, timezone: entries[0].timezone } : regular;
+  };
   const evidence = candidateTiming(original); // unchanged extraction; original source only
   const confirmed = validDate(discovery.event_date) || validInstant(discovery.event_at);
-  const prefill = calendarPrefill(discovery, source);
-  const matching = evidence.filter(line => calendarPrefill({}, { title: '', summary: line }).date === prefill.date);
+  const prefill = informationalPrefill(discovery, source);
+  const matching = evidence.filter(line => informationalPrefill({}, { title: '', summary: line }).date === prefill.date);
   const entries = confirmed ? [{ ...prefill, line: matching.length === 1 ? matching[0] : null }]
-    : evidence.length ? evidence.map(line => ({ ...calendarPrefill({}, { title: '', summary: line }), line })) : [{ date: '', time: '', timezone: '', line: null }];
+    : evidence.length ? evidence.map(line => ({ ...informationalPrefill({}, { title: '', summary: line }), line })) : [{ date: '', time: '', timezone: '', line: null }];
   const published = publicationDate(source?.published_at);
   const contentPublished = source?.provider === 'youtube-uploads' && published &&
     (validInstant(source.published_at) ? Date.parse(source.published_at) <= now.getTime() : published <= now.toISOString().slice(0, 10));
@@ -107,4 +116,28 @@ function channelView(discovery, source, view, translation, now = new Date()) {
     source: cardText(sourceName(source), 100), url: sourceUrl(source),
     timing: clip(calendarDetails(discovery, source, now), 1000), published: published ? readableDate(published) : null, state };
 }
-module.exports = { channelView, sourceUrl };
+// Keep the existing two compact fields; improve their values, not the layout.
+function compactTiming(discovery, source) {
+  const canonical = validDate(discovery.event_date) || validInstant(discovery.event_at);
+  const suggested = calendarPrefill(discovery, source);
+  const evidence = extractSourceTiming(source || { title: discovery.title, summary: discovery.summary });
+  const entries = canonical ? [{ ...suggested, label: 'Event', kind: 'event' }] : evidence.entries;
+  if (!entries.length) return [
+    { name: 'Date', value: 'Date needed', inline: true },
+    { name: 'Time', value: 'Not known', inline: true },
+  ];
+  const dateText = e => `${e.label === 'Event' ? '' : e.label + ': '}${formatDate(e.date)}${e.endDate ? ' – ' + formatDate(e.endDate) : ''}${e.kind === 'cancelled' ? ' (cancelled)' : ''}`;
+  const showTime = (date, time, zone) => {
+    if (!time) return canonical && discovery.event_date && !discovery.event_at ? 'All Day' : 'Not known';
+    const original = timeLabel(time, zone);
+    const et = easternFor(date, time, zone);
+    return original + (et ? ` · ${formatDate(et.date)} ${timeLabel(et.time, et.zone)} (Eastern)` : zone ? ' (verify time)' : '');
+  };
+  return [
+    { name: 'Date', value: clip(entries.slice(0, 3).map(dateText).join(' · '), 950), inline: true },
+    { name: 'Time', value: clip(entries.slice(0, 3).map(e =>
+      (entries.length > 1 ? e.label + ': ' : '') + showTime(e.date, e.time, e.timezone) +
+      (e.endDate ? ' → ' + showTime(e.endDate, e.endTime, e.endTimezone || e.timezone) : '')).join(' · '), 950), inline: true },
+  ];
+}
+module.exports = { channelView, sourceUrl, compactTiming };
