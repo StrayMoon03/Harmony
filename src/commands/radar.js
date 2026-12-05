@@ -75,6 +75,7 @@ async function execute(interaction) {
     return interaction.editReply([
       "Radar " + (current.enabled ? "On" : "Off") + " · <#" + current.channel_id + "> · polls every 15 minutes",
       "Calendar server " + (current.calendar_guild_id || "not configured"),
+      require("../services/visualTrackerService").status(guildId),
       ...store.listSources(guildId).map((source) => [
         source.provider + " · " + source.authority + " · " + (source.enabled ? source.result : "paused"),
         "Last attempt " + (source.last_attempt_at || "none") + " · last success " + (source.last_success_at || "none"),

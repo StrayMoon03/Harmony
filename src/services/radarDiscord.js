@@ -97,7 +97,7 @@ async function syncRadarChannel(client, guildId, { now = new Date(), priorityDis
         const sources = store.supportingSources(saved.id);
         const source = presentation.primarySource(saved, sources);
         const discovery = source ? store.saveClassification(guildId, saved.id, classifyObservation(source, { title: source.title, summary: source.summary, metadata: source.metadata, url: source.canonical_url })) : saved;
-        if (!visible(discovery)) return null;
+        if (!visible(discovery) || require("./visualTrackerService").suppressDiscord(discovery)) return null;
         const body = payload(discovery, sources, { translationUseful: source ? await translation.useful(source) : false, now });
         const fingerprint = store.hash(body);
         const reference = store.delivery(discovery.id, channel.id);

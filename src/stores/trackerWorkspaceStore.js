@@ -7,7 +7,8 @@ function transaction(work) {
   try { const result = work(db); db.exec("COMMIT"); return result; }
   catch (error) { db.exec("ROLLBACK"); throw error; }
 }
-function validateReadyEnvelope(e) {
+function validateReadyEnvelope(e, {allowVisualTracker=false}={}) {
+  if (e?.publication_authority && (!allowVisualTracker || e.publication_authority!=='visual_tracker_owner')) throw new Error('Reserved website publication authority cannot be supplied by an outbox producer.');
   if (!e || e.schema_version !== "1.0" || e.record_type !== "discovery_envelope") throw new Error("Unsupported Tracker envelope.");
   if (e.synthetic !== false) throw new Error("Synthetic Tracker envelopes cannot enter the production Owner Event Workspace.");
   if (!["youtiful_stay_tracker", "owner_submission"].includes(e.origin)) throw new Error("Only Tracker-approved or owner-submitted envelopes can enter the Owner Event Workspace.");
@@ -22,11 +23,11 @@ function get(contextGuildId, discoveryId) {
 function receipt(context, id, revision) {
   return getDb().prepare("SELECT * FROM tracker_bridge_receipts WHERE context_guild_id=? AND discovery_id=? AND revision=?").get(context, id, revision) || null;
 }
-function importApprovedRaw(context, rawEnvelope, { signReceipt } = {}) {
+function importApprovedRaw(context, rawEnvelope, { signReceipt, allowVisualTracker=false } = {}) {
   const raw = Buffer.isBuffer(rawEnvelope) ? rawEnvelope : Buffer.from(rawEnvelope, "utf8");
   if (raw.length > 262144) throw new Error("Tracker envelope exceeds 256 KiB.");
   const e = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)), hash = sha256Raw(raw);
-  validateReadyEnvelope(e);
+  validateReadyEnvelope(e,{allowVisualTracker});
   return transaction(db => {
     let saved = receipt(context, e.discovery_id, e.revision);
     if (saved && saved.envelope_sha256 !== hash) throw new Error("Tracker envelope conflict: same discovery revision has different content.");
@@ -63,7 +64,7 @@ function importApprovedRaw(context, rawEnvelope, { signReceipt } = {}) {
 function waiting(context) {
   // 'cancelled' rows from the initial PR meant incoming cancellations, not an
   // owner decision. Keep them visible; explicit owner resolution uses published.
-  return getDb().prepare("SELECT * FROM tracker_workspace_inbox WHERE context_guild_id=? AND status IN ('waiting','cancelled') ORDER BY updated_at DESC").all(context);
+  return getDb().prepare("SELECT * FROM tracker_workspace_inbox WHERE context_guild_id=? AND status IN ('waiting','cancelled') AND COALESCE(json_extract(envelope_json,'$.publication_authority'),'')!='visual_tracker_owner' ORDER BY updated_at DESC").all(context);
 }
 function markPublished(context, id, eventId, revision = null) {
   const row = get(context, id);

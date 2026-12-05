@@ -9,7 +9,7 @@ const { eligibility, operatingDay } = require('./radarInboxEligibility');
 const { contentIdentity, hasScheduledTiming } = require('./radarContent');
 const scheduler = () => require('./eventSchedulerService');
 const emptyMentions = { parse: [] };
-const LABELS = { stay: 'Youtiful STAY Calendar', harmony: 'Harmony Server Calendar' };
+const LABELS = { stay: 'Stray Kids Calendar — Youtiful STAY Discord', harmony: 'Community Calendar — Harmony Discord' };
 async function authorize(client, guildId, actorId) {
   const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId);
   const member = await guild.members.fetch(actorId);
@@ -97,6 +97,7 @@ async function publishTracker(client, context, actor, draft, destination, tracke
   if (!target) throw new Error('Choose a configured calendar.');
   const guild = await authorize(client, target.guildId, actor);
   const current = () => {
+    tracker.assertSourceCurrent?.();
     const value = inbox.get(context, tracker.discoveryId);
     if (!value || value.revision !== tracker.revision) throw new Error('Tracker revision changed. Reopen it before saving.');
     if (value.status !== 'published' && tracker.eventHash && radar.hash(inbox.linkedEvent(value)) !== tracker.eventHash) throw new Error('The calendar event changed. Reopen it before saving.');
