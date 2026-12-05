@@ -1,3 +1,4 @@
+const communityAuth = require('../services/communityEventAuthorization');
 const {
   SlashCommandBuilder,
   PermissionFlagsBits,
@@ -22,7 +23,7 @@ const {
 const data = new SlashCommandBuilder()
   .setName("harmony-schedule")
   .setDescription("Schedule Harmony event announcements")
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+  .setDMPermission(false)
   .addSubcommand((sub) => sub
     .setName("create")
     .setDescription("Create an event and its first announcement")
@@ -91,20 +92,18 @@ data.addSubcommand((sub) => sub
   .addStringOption((o) => o.setName("title").setDescription("Existing title").setMaxLength(100))
   .addStringOption((o) => o.setName("new-title").setDescription("Replacement title for rename").setMaxLength(100)));
 
-function isAdmin(interaction) {
-  return Boolean(
-    interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-  );
-}
+function isAdmin(interaction) { return communityAuth.isScheduleAdmin(interaction); }
 
 async function execute(interaction) {
   await interaction.deferReply({ flags: 64 });
-  if (!isAdmin(interaction)) {
-    await interaction.editReply("Only server admins can schedule Harmony announcements.");
-    return;
-  }
   const action = interaction.options.getSubcommand();
+  const admin = isAdmin(interaction);
+  if (!admin && (!communityAuth.isCommunityModerator(interaction) || !["create", "list", "cancel", "update", "calendar"].includes(action))) {
+    await interaction.editReply("Only server admins can use these scheduling settings."); return;
+  }
+  if (!admin && ["create", "update", "calendar"].includes(action) && interaction.options.getString("calendar") && interaction.options.getString("calendar") !== "community") {
+    await interaction.editReply("Moderators can only schedule their own community events."); return;
+  }
   if (action === "setup-manager") {
     try {
       const controlChannel = interaction.options.getChannel("control-channel", true);
@@ -157,7 +156,7 @@ async function execute(interaction) {
     return;
   }
   if (action === "list") {
-    const events = store.listEvents(interaction.guildId);
+    const events = store.listEvents(interaction.guildId).filter(e => communityAuth.canManageEvent(interaction, e));
     await interaction.editReply(events.length
       ? events.map((event) => `#${event.id} — **${event.title}** in <#${event.destination_channel_id}> (${event.pending_count} upcoming)`).join("\n")
       : "There are no upcoming scheduled events.");
@@ -167,6 +166,8 @@ async function execute(interaction) {
     const eventId = interaction.options.getInteger("event", true);
     const existing = store.getEvent(interaction.guildId, eventId);
     if (!existing) { await interaction.editReply("I could not find that active event."); return; }
+    try { communityAuth.assertEvent(interaction, existing); }
+    catch (error) { await interaction.editReply(error.message); return; }
     await interaction.editReply({
       content: existing.recurrence_series_id
         ? `Confirm the cancellation scope for **${existing.title}**. No event has been cancelled yet.`
@@ -179,6 +180,8 @@ async function execute(interaction) {
     const eventId = interaction.options.getInteger("event", true);
     const existing = store.getEvent(interaction.guildId, eventId);
     if (!existing) { await interaction.editReply("I could not find that active event."); return; }
+    try { communityAuth.assertEvent(interaction, existing); }
+    catch (error) { await interaction.editReply(error.message); return; }
     const eventDate = interaction.options.getString("event-date") || existing.event_date;
     const eventTimezone = interaction.options.getString("event-timezone") || existing.event_timezone || existing.timezone;
     const allDayOption = interaction.options.getBoolean("all-day");
@@ -242,6 +245,10 @@ async function execute(interaction) {
       return;
     }
     const preview = interaction.options.getBoolean("preview") || false;
+    if (!admin && !preview) {
+      try { communityAuth.assertOwnedMonth(interaction, month); }
+      catch (error) { await interaction.editReply(error.message); return; }
+    }
     const settings = store.getCalendarChannels(interaction.guildId);
     const channelId = calendarType === "stray_kids" ? settings?.stray_kids_channel_id : settings?.community_channel_id;
     const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;

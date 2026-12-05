@@ -449,3 +449,100 @@ test("private controls explicitly distinguish DM delivery from the room the butt
   assert.match(json, /Send DM Now/);
   assert.match(json, /Room the DM button opens/);
 });
+
+function moderatorUi(f, { manageEvents = false } = {}) {
+  const { PermissionFlagsBits: P } = require('discord.js');
+  require('../src/stores/memberCountStore').saveMemberCountStaffRole(f.guildId, 'moderator', 'skijigi');
+  db.getDb().prepare('UPDATE scheduled_events SET created_by=? WHERE guild_id=? AND id=?').run('moderator', f.guildId, f.eventId);
+  f.guild.roles.cache = new Collection([['skijigi', {id:'skijigi',name:'Skijigi'}]]);
+  const base = { guildId:f.guildId, channelId:'private-manager', guild:f.guild, user:{id:'moderator'},
+    member:{roles:{cache:new Collection([['skijigi',{}]])}},
+    memberPermissions:{has:bit=>manageEvents && bit===P.ManageEvents}, client:f.client };
+  const s=manager.create(base,'community'); s.event=f.eventId;
+  const i=(action, extra={})=>{
+    const value={...base,customId:`harmony-room-links:${s.token}:${action}`,values:[],...extra,
+      deferReply:async p=>{value.deferred=true;value.replyFlags=p.flags;},
+      deferUpdate:async()=>{value.deferred=true;},
+      reply:async p=>{value.response=p;}, update:async p=>{value.response=p;},
+      editReply:async p=>{value.response=p;}, showModal:async p=>{value.modal=p;},
+      followUp:async p=>{value.receipt=p;}};
+    return value;
+  };
+  return {s,i,base};
+}
+test('Skijigi uses the existing DM Link buttons for an owned event without Manage Events',async()=>{
+  const f=fixture(), {s,i}=moderatorUi(f);
+  const opened=i('open',{customId:`harmony-room-links:event:${f.eventId}`});
+  await scheduler.handleEventSchedulerInteraction(opened); assert.equal(opened.replyFlags,64);
+  assert.equal(manager.eventEntry(f.event()).toJSON().label,'Send Room Links by DM');
+  await manager.handle(i('add',{values:[f.userId]}));
+  const page=manager.page(s);
+  assert.equal(page.components.length,5);
+  assert.equal(page.components[3].toJSON().components[0].label,'Send DM Now');
+  assert.equal(page.components[3].toJSON().components[1].label,'Schedule Event-Day DM');
+  await manager.handle(i('schedule'));
+  await manager.handle(i('schedule-save',{fields:{getTextInputValue:()=> '09:00'}}));
+  assert.equal(store.members(f.guildId,f.eventId)[0].scheduled,1);
+  const sendId=manager.page(s).components[3].toJSON().components[0].custom_id;
+  const sent=i('send',{customId:sendId}); await manager.handle(sent);
+  assert.equal(f.calls.send,1); assert.match(sent.response.content,/Delivered: 1/);
+  assert.equal(f.lastPayload.components[0].toJSON().components[0].url,`https://discord.com/channels/${f.guildId}/${f.roomId}`);
+  await manager.handle(i('send',{customId:sendId})); assert.equal(f.calls.send,1);
+  await manager.handle(i('stop')); assert.equal(store.members(f.guildId,f.eventId)[0].scheduled,0);
+  await manager.handle(i('remove',{values:[f.userId]})); assert.equal(store.members(f.guildId,f.eventId).length,0);
+});
+test('Skijigi DM event picker excludes other creators and official events even with Manage Events',async()=>{
+  const f=fixture(), {s,i}=moderatorUi(f,{manageEvents:true});
+  const other=events.createCalendarEvent({guildId:f.guildId,title:'Other moderator event',calendarType:'community',eventDate:'2030-06-18',eventAt:'2030-06-18T23:00:00Z',eventTimezone:'America/New_York',createdBy:'other'});
+  const official=events.createCalendarEvent({guildId:f.guildId,title:'Official event',calendarType:'stray_kids',eventDate:'2030-06-18',createdBy:'moderator'});
+  const list=manager.list(s); assert.deepEqual(s.offered,[String(f.eventId)]);
+  assert.doesNotMatch(JSON.stringify(list),/Other moderator event|Official event/);
+  for(const target of [other,official]){
+    const open=i('open',{customId:`harmony-room-links:event:${target}`}); await manager.handle(open);
+    assert.match(open.response.content,/only|admin/i); assert.equal(store.members(f.guildId,target).length,0);
+  }
+  const open=i('open',{customId:'harmony-room-links:open:stray_kids'}); await manager.handle(open);
+  assert.match(open.response.content,/only|admin/i);
+});
+for(const action of ['add','remove','room','schedule','schedule-save','stop','send','retry']){
+  test(`existing DM ${action} rejects another creator before any mutation or delivery`,async()=>{
+    const f=fixture(),{s,i}=moderatorUi(f,{manageEvents:true});
+    const other=events.createCalendarEvent({guildId:f.guildId,title:'Other event',calendarType:'community',eventDate:'2030-06-18',eventAt:'2030-06-18T23:00:00Z',eventTimezone:'America/New_York',createdBy:'other'});
+    s.event=other; const before=JSON.stringify({members:store.members(f.guildId,other),settings:store.settings(f.guildId,other),jobs:store.deliveries(f.guildId,other)});
+    const interaction=i(action,{values:[f.userId],fields:{getTextInputValue:()=> '09:00'}});
+    await manager.handle(interaction); assert.match(interaction.response.content,/only|admin/i);
+    assert.equal(JSON.stringify({members:store.members(f.guildId,other),settings:store.settings(f.guildId,other),jobs:store.deliveries(f.guildId,other)}),before);
+    assert.equal(f.calls.send,0);
+  });
+}
+test('DM event selection rechecks ownership even if a stale offered list includes another creator',async()=>{
+  const f=fixture(),{s,i}=moderatorUi(f);
+  const other=events.createCalendarEvent({guildId:f.guildId,title:'Other event',calendarType:'community',eventDate:'2030-06-18',createdBy:'other'});
+  s.offered=[String(other)]; const select=i('select',{values:[String(other)]}); await manager.handle(select);
+  assert.match(select.response.content,/only|admin/i); assert.equal(store.members(f.guildId,other).length,0); assert.equal(f.calls.send,0);
+});
+test('an existing moderator DM session cannot bypass ownership after role revocation',async()=>{
+  const f=fixture(),{s,i,base}=moderatorUi(f,{manageEvents:true});
+  base.member.roles.cache.clear();
+  const action=i('add',{values:[f.userId]}); await manager.handle(action);
+  assert.match(action.response.content,/access has changed/);
+  assert.equal(store.members(f.guildId,f.eventId).length,0); assert.equal(f.calls.send,0);
+});
+test('DM Send Now rechecks an active owned event after resolving its room',async()=>{
+  const f=fixture(),{s,i}=moderatorUi(f); store.add(f.guildId,f.eventId,[f.userId],'moderator');
+  const sendId=manager.page(s).components[3].toJSON().components[0].custom_id;
+  const original=service.resolveRoom;
+  service.resolveRoom=async()=>{events.cancelEvent(f.guildId,f.eventId,'owner');return f.room;};
+  try{
+    const send=i('send',{customId:sendId}); await manager.handle(send);
+    assert.equal(f.calls.send,0); assert.equal(store.deliveries(f.guildId,f.eventId).length,0);
+    assert.match(send.response.content,/cancelled|changed/i);
+  }finally{service.resolveRoom=original;}
+});
+test('full admin DM oversight of another creator is preserved',async()=>{
+  const f=fixture(); db.getDb().prepare('UPDATE scheduled_events SET created_by=? WHERE id=?').run('other',f.eventId);
+  const {s,i}=ui(f); await manager.handle(i('add',{values:[f.userId]}));
+  assert.equal(store.members(f.guildId,f.eventId).length,1);
+  const sendId=manager.page(s).components[3].toJSON().components[0].custom_id;
+  await manager.handle(i('send',{customId:sendId})); assert.equal(f.calls.send,1);
+});
