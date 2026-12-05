@@ -9,6 +9,7 @@ const { handleMediaMessage } = require("./handlers/mediaHandler");
 const { getDb } = require("./db/sqlite");
 const forgetShareCommand = require("./commands/forgetShare");
 const statusCommand = require("./commands/status");
+const calendarDiagnosticCommand = require("./commands/calendarDiagnostic");
 const adminRoomCommand = require("./services/adminRoomService");
 const sessionRefreshService = require("./services/sessionRefreshService");
 const greetingsCommand = require("./commands/greetings");
@@ -91,6 +92,7 @@ const { startTrackerBridgePreflight } = require("./services/trackerBridgePreflig
 const commands = [
   forgetShareCommand,
   statusCommand,
+  calendarDiagnosticCommand,
   adminRoomCommand,
   greetingsCommand,
   linkWelcomePassCommand,
