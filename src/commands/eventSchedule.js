@@ -1,7 +1,9 @@
+const communityAuth = require('../services/communityEventAuthorization');
 const {
   SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require("discord.js");
 const store = require("../stores/eventSchedulerStore");
 const {
@@ -22,7 +24,7 @@ const {
 const data = new SlashCommandBuilder()
   .setName("harmony-schedule")
   .setDescription("Schedule Harmony event announcements")
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+  .setDMPermission(false)
   .addSubcommand((sub) => sub
     .setName("create")
     .setDescription("Create an event and its first announcement")
@@ -59,6 +61,8 @@ const data = new SlashCommandBuilder()
     .addStringOption((o) => o.setName("description").setDescription("Short calendar details").setMaxLength(300))
     .addBooleanOption((o) => o.setName("all-day").setDescription("Show a date without a time")));
 
+data.addSubcommand((sub) => sub.setName("review").setDescription("Review your Discord community events for the existing schedule"));
+
 data.addSubcommand((sub) => sub
   .setName("setup-calendar")
   .setDescription("Configure the two monthly calendar channels")
@@ -91,20 +95,27 @@ data.addSubcommand((sub) => sub
   .addStringOption((o) => o.setName("title").setDescription("Existing title").setMaxLength(100))
   .addStringOption((o) => o.setName("new-title").setDescription("Replacement title for rename").setMaxLength(100)));
 
-function isAdmin(interaction) {
-  return Boolean(
-    interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-  );
-}
+function isAdmin(interaction) { return communityAuth.isScheduleAdmin(interaction); }
 
 async function execute(interaction) {
   await interaction.deferReply({ flags: 64 });
-  if (!isAdmin(interaction)) {
-    await interaction.editReply("Only server admins can schedule Harmony announcements.");
-    return;
-  }
   const action = interaction.options.getSubcommand();
+  const admin = isAdmin(interaction);
+  if (!admin && (!communityAuth.isCommunityModerator(interaction) || !["create", "list", "cancel", "update", "review"].includes(action))) {
+    await interaction.editReply("Only server admins can use these scheduling settings."); return;
+  }
+  if (!admin && ["create", "update"].includes(action) && interaction.options.getString("calendar") && interaction.options.getString("calendar") !== "community") {
+    await interaction.editReply("Moderators can only schedule their own community events."); return;
+  }
+  if (action === "review") {
+    const payload = await require('../services/eventSchedulerService').nativeReconciliationPickerPayload(interaction.guild, 0, interaction);
+    payload.components = [...(payload.components || []), new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("harmony-manager:community:edit").setLabel(admin ? "Manage Community Events" : "Manage My Community Events").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("harmony-manager:community:add").setLabel("Create Community Event").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId("harmony-manager:community:cancel").setLabel(admin ? "Cancel Community Event" : "Cancel My Event").setStyle(ButtonStyle.Danger)
+    )];
+    await interaction.editReply(payload); return;
+  }
   if (action === "setup-manager") {
     try {
       const controlChannel = interaction.options.getChannel("control-channel", true);
@@ -157,9 +168,9 @@ async function execute(interaction) {
     return;
   }
   if (action === "list") {
-    const events = store.listEvents(interaction.guildId);
+    const events = (admin ? store.listEvents(interaction.guildId) : require('../services/eventSchedulerService').upcomingCalendarEvents(interaction.guildId, "community")).filter(e => communityAuth.canManageEvent(interaction, e));
     await interaction.editReply(events.length
-      ? events.map((event) => `#${event.id} — **${event.title}** in <#${event.destination_channel_id}> (${event.pending_count} upcoming)`).join("\n")
+      ? events.map((event) => admin ? `#${event.id} — **${event.title}** in <#${event.destination_channel_id}> (${event.pending_count} upcoming)` : `#${event.id} — **${event.title}** (${event.event_date}). Use /harmony-schedule review to manage your event.`).join("\n")
       : "There are no upcoming scheduled events.");
     return;
   }
@@ -167,6 +178,8 @@ async function execute(interaction) {
     const eventId = interaction.options.getInteger("event", true);
     const existing = store.getEvent(interaction.guildId, eventId);
     if (!existing) { await interaction.editReply("I could not find that active event."); return; }
+    try { communityAuth.assertEvent(interaction, existing); }
+    catch (error) { await interaction.editReply(error.message); return; }
     await interaction.editReply({
       content: existing.recurrence_series_id
         ? `Confirm the cancellation scope for **${existing.title}**. No event has been cancelled yet.`
@@ -179,6 +192,8 @@ async function execute(interaction) {
     const eventId = interaction.options.getInteger("event", true);
     const existing = store.getEvent(interaction.guildId, eventId);
     if (!existing) { await interaction.editReply("I could not find that active event."); return; }
+    try { communityAuth.assertEvent(interaction, existing); }
+    catch (error) { await interaction.editReply(error.message); return; }
     const eventDate = interaction.options.getString("event-date") || existing.event_date;
     const eventTimezone = interaction.options.getString("event-timezone") || existing.event_timezone || existing.timezone;
     const allDayOption = interaction.options.getBoolean("all-day");

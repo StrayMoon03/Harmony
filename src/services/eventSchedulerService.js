@@ -1,3 +1,4 @@
+const communityAuth = require('./communityEventAuthorization');
 const calendarReview = require("./calendarReviewPresentation");
 const {
   PermissionFlagsBits,
@@ -402,6 +403,7 @@ function youtifulEditPanel(event) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId(`harmony-manager:community:editannouncementpick:${event.id}`).setLabel("📣 Announcements").setStyle(ButtonStyle.Secondary),
         require("./eventRoomLinkManager").eventEntry(event),
+        new ButtonBuilder().setCustomId(`harmony-manager:community:publishown:${event.id}`).setLabel("Publish / Refresh Schedule").setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId(`harmony-manager:community:done:${event.id}`).setLabel("Done").setStyle(ButtonStyle.Success)
       ),
     ],
@@ -2091,8 +2093,10 @@ function discoveredCandidatePickerPayload(guildId, page = 0) {
   });
 }
 
-async function nativeReconciliationPickerPayload(guild, page = 0) {
-  const events = await fetchExistingNativeEvents(guild).catch(() => []);
+async function nativeReconciliationPickerPayload(guild, page = 0, interaction = null) {
+  const all = await fetchExistingNativeEvents(guild).catch(() => []);
+  const events = interaction && !communityAuth.isScheduleAdmin(interaction)
+    ? all.filter(e => (e.creatorId || e.creator?.id) === interaction.user.id) : all;
   return pagedSelectPayload({
     content: events.length ? `Choose an active Discord Scheduled Event to reconcile with Harmony. ${events.length} available; this will not change the Discord event.` : "Harmony could not find active Discord Scheduled Events to reconcile.",
     customId: "harmony-calendar:reconcile-select",
@@ -2234,7 +2238,9 @@ async function repairLinkedNativeRecurringEvent(client, guildId, nativeEvent, li
   return { repaired: true, anchor: repairedAnchor, occurrences, wasHealthy, diagnostics };
 }
 
-async function beginNativeEventReconciliation(guild, guildId, nativeId, client = null) {
+async function beginNativeEventReconciliation(guild, guildId, nativeId, client = null, interaction = null) {
+  if (!interaction || interaction.guildId !== guildId) throw new Error("An authorized server interaction is required to review this event.");
+  await communityAuth.assertNative(interaction, nativeId);
   let native = null;
   try { native = await guild?.scheduledEvents?.fetch(nativeId); } catch { native = null; }
   if (!native) return { error: "That Discord Scheduled Event is no longer available." };
@@ -2253,7 +2259,7 @@ async function beginNativeEventReconciliation(guild, guildId, nativeId, client =
   const reconciliation = store.getDiscordEventReconciliation(guildId, nativeId);
   if (reconciliation && reconciliation.status !== "open") store.saveDiscordEventReconciliation(guildId, nativeId, null, "open");
   if (!reconciliation) store.saveDiscordEventReconciliation(guildId, nativeId, null, "open");
-  const candidates = store.listUnlinkedCommunityEvents(guildId).filter((item) => item.title === native.name);
+  const candidates = store.listUnlinkedCommunityEvents(guildId).filter((item) => item.title === native.name && (!interaction || communityAuth.canManageEvent(interaction, item)));
   return { native, candidates, payload: reconciliationReviewPayload(native, candidates) };
 }
 
@@ -2649,6 +2655,8 @@ function persistPresentationTimezone(guildId, seriesId, timezone) {
 }
 
 async function adoptNativeIntoExistingEvent(interaction, nativeEvent, existing, description, descriptions = null, cutoffDate = null, adoptSeries = true, genericDescription = null, presentationTimezone = null) {
+  communityAuth.assertEvent(interaction, existing);
+  await communityAuth.assertNative(interaction, nativeEvent.id);
   const recurrenceRule = adoptSeries ? nativeRecurrencePayload(nativeEvent, nativeEvent.scheduledStartAt) : null;
   const hasSeriesDefault = Boolean(recurrenceRule && descriptions && genericDescription !== null);
   const normalizedGenericDescription = hasSeriesDefault ? String(genericDescription || "").trim() : null;
@@ -2696,22 +2704,23 @@ function applyNativeOccurrenceDescriptions(guildId, anchor, descriptions, generi
 }
 
 async function addNativeEventToCalendar(interaction, discordEventId, description = undefined, descriptions = null, cutoffDate = null, adoptSeries = true, genericDescription = null, presentationTimezone = null) {
+  await communityAuth.assertNative(interaction, discordEventId);
   const event = await interaction.guild.scheduledEvents.fetch(discordEventId);
   if (!event?.scheduledStartAt) throw new Error("The Discord event is no longer available.");
   const alreadyLinked = store.getEventByDiscordId(interaction.guildId, discordEventId);
-  if (alreadyLinked) return alreadyLinked;
+  if (alreadyLinked) { communityAuth.assertEvent(interaction, alreadyLinked); return alreadyLinked; }
   const eventAt = event.scheduledStartAt.toISOString();
   const recurrenceRule = adoptSeries ? nativeRecurrencePayload(event, event.scheduledStartAt) : null;
   const existingOccurrence = recurrenceRule
     ? store.findAdoptableNativeEventByTitleAndAt(interaction.guildId, event.name, eventAt)
     : store.findActiveCommunityEventByTitleAndAt(interaction.guildId, event.name, eventAt);
-  if (existingOccurrence) return adoptNativeIntoExistingEvent(interaction, event, existingOccurrence, description, descriptions, cutoffDate, adoptSeries, genericDescription, presentationTimezone);
+  if (existingOccurrence && communityAuth.canManageEvent(interaction, existingOccurrence)) return adoptNativeIntoExistingEvent(interaction, event, existingOccurrence, description, descriptions, cutoffDate, adoptSeries, genericDescription, presentationTimezone);
   const timezone = validTimezone(presentationTimezone) ? presentationTimezone : DEFAULT_YOUTIFUL_TIMEZONE;
   const eventDate = calendarDateInTimezone(eventAt, timezone) || eventAt.slice(0, 10);
   const hasSeriesDefault = Boolean(recurrenceRule && descriptions && genericDescription !== null);
   const normalizedGenericDescription = hasSeriesDefault ? String(genericDescription || "").trim() : null;
   const seriesId = recurrenceRule ? randomUUID() : null;
-  const id = store.createCalendarEvent({ guildId: interaction.guildId, calendarChannelId: null, title: event.name, eventAt, eventEndAt: event.scheduledEndAt?.toISOString() || null, eventDate, eventTimezone: timezone, timezone, calendarType: "community", category: "other", calendarEventType: "other", eventChannelId: null, discordEventId, discordEventOrigin: "adopted", description: description !== undefined ? (description.trim() || null) : null, createdBy: interaction.user.id, recurrenceSeriesId: seriesId, recurrenceRule, recurrenceIndex: recurrenceRule ? 0 : null, recurrenceEndDate: recurrenceRule ? cutoffDate : null, recurrenceEndCount: null, recurrenceException: Boolean(recurrenceRule && descriptions), recurrenceNativeEnabled: recurrenceRule ? NATIVE_RECURRENCE_MODE : false, recurrenceDefaultDescription: hasSeriesDefault ? normalizedGenericDescription || "" : null });
+  const id = store.createCalendarEvent({ guildId: interaction.guildId, calendarChannelId: null, title: event.name, eventAt, eventEndAt: event.scheduledEndAt?.toISOString() || null, eventDate, eventTimezone: timezone, timezone, calendarType: "community", category: "other", calendarEventType: "other", eventChannelId: null, discordEventId, discordEventOrigin: "adopted", description: description !== undefined ? (description.trim() || null) : null, createdBy: event.creatorId || event.creator?.id || interaction.user.id, recurrenceSeriesId: seriesId, recurrenceRule, recurrenceIndex: recurrenceRule ? 0 : null, recurrenceEndDate: recurrenceRule ? cutoffDate : null, recurrenceEndCount: null, recurrenceException: Boolean(recurrenceRule && descriptions), recurrenceNativeEnabled: recurrenceRule ? NATIVE_RECURRENCE_MODE : false, recurrenceDefaultDescription: hasSeriesDefault ? normalizedGenericDescription || "" : null });
   const saved = store.getEvent(interaction.guildId, id);
   if (seriesId) {
     await syncDiscordRecurringSeries(interaction.guildId, saved);
@@ -2737,6 +2746,8 @@ async function attachNativeRecurrence(interaction, nativeEvent, linked, cutoffDa
 }
 
 async function linkNativeEventToHarmony(interaction, nativeId, linkedId, description, descriptions = null, cutoffDate = null, adoptSeries = true, genericDescription = null, presentationTimezone = null) {
+  await communityAuth.assertNative(interaction, nativeId);
+  communityAuth.assertEvent(interaction, store.getEvent(interaction.guildId, Number(linkedId)));
   if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) {
     throw new Error("That Discord Scheduled Event has already been reviewed.");
   }
@@ -2758,7 +2769,8 @@ async function handleEventSchedulerInteraction(interaction) {
   if (customId.startsWith("harmony-room-links:")) return require("./eventRoomLinkManager").handle(interaction);
   if (customId.startsWith("harmony-reminder:") || customId.startsWith("harmony-reminders:")) return handleReminderInteraction(interaction);
   if (customId.startsWith("harmony-calendar:")) {
-    const allowed = Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator));
+    const nativeReview = customId.split(":")[1] === "reconcile-select";
+    const allowed = (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) || (nativeReview && (communityAuth.isScheduleAdmin(interaction) || communityAuth.isCommunityModerator(interaction)));
     if (!allowed) { await interaction.reply({ content: "Only server admins can review calendar candidates or reconcile Discord events.", flags: 64 }); return true; }
     const [, action, third, fourth] = customId.split(":");
     if (action === "review-select" && interaction.isButton?.() && third === "page") {
@@ -2768,7 +2780,7 @@ async function handleEventSchedulerInteraction(interaction) {
       return true;
     }
     if (action === "reconcile-select" && interaction.isButton?.() && third === "page") {
-      const payload = await nativeReconciliationPickerPayload(interaction.guild, Number(fourth));
+      const payload = await nativeReconciliationPickerPayload(interaction.guild, Number(fourth), interaction);
       delete payload.flags;
       await interaction.update(payload);
       return true;
@@ -2780,7 +2792,9 @@ async function handleEventSchedulerInteraction(interaction) {
       return true;
     }
     if (action === "reconcile-select" && interaction.isStringSelectMenu?.()) {
-      const result = await beginNativeEventReconciliation(interaction.guild, interaction.guildId, interaction.values[0], interaction.client);
+      try { await communityAuth.assertNative(interaction, interaction.values[0]); }
+      catch (error) { await interaction.reply({ content: error.message, flags: 64 }); return true; }
+      const result = await beginNativeEventReconciliation(interaction.guild, interaction.guildId, interaction.values[0], interaction.client, interaction);
       await interaction.reply(result.error ? { content: result.error, flags: 64 } : result.repaired ? { content: result.message, flags: 64 } : result.payload);
       return true;
     }
@@ -2798,14 +2812,6 @@ async function handleEventSchedulerInteraction(interaction) {
     return true;
   }
   if (!customId.startsWith("harmony-schedule:")) return false;
-  const admin = Boolean(
-    interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-  );
-  if (!admin) {
-    await interaction.reply({ content: "Only server admins can change scheduled events.", flags: 64 });
-    return true;
-  }
   const [, action, rawEventId, rawScope] = customId.split(":");
   const eventId = Number(rawEventId);
   const event = store.getEvent(interaction.guildId, eventId);
@@ -2813,6 +2819,8 @@ async function handleEventSchedulerInteraction(interaction) {
     await interaction.reply({ content: "That scheduled event is no longer active.", flags: 64 });
     return true;
   }
+  try { communityAuth.assertEvent(interaction, event); }
+  catch (error) { await interaction.reply({ content: error.message, flags: 64 }); return true; }
   if (action === "cancelno" && interaction.isButton()) {
     await interaction.update({ content: "Cancellation cancelled. The event is unchanged.", components: [] });
     return true;
@@ -2893,14 +2901,8 @@ function isEventSchedulerInteraction(interaction) {
 }
 
 async function handleManagerInteraction(interaction) {
-  const admin = Boolean(
-    interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-  );
-  if (!admin) {
-    await interaction.reply({ content: "Only server admins can use the Schedule Manager.", flags: 64 });
-    return;
-  }
+  try { await communityAuth.authorizeManager(interaction); }
+  catch (error) { await interaction.reply({ content: error.message, flags: 64 }); return; }
   const parts = interaction.customId.split(":");
   if (parts[1] === "owner") return require("./ownerCalendarService").handle(interaction);
   if (parts[1] === "inbox" && interaction.isButton()) {
@@ -3146,7 +3148,8 @@ async function handleManagerInteraction(interaction) {
   const calendarChannelId = calendarType === "stray_kids" ? settings.stray_kids_channel_id : settings.community_channel_id;
 
   if (calendarType === "community" && action === "findnative" && interaction.isButton()) {
-    const events = await fetchExistingNativeEvents(interaction.guild);
+    const all = await fetchExistingNativeEvents(interaction.guild);
+    const events = communityAuth.isScheduleAdmin(interaction) ? all : all.filter(e => (e.creatorId || e.creator?.id) === interaction.user.id);
     if (!events.length) {
       await interaction.reply({ content: "Harmony could not find any active Discord Scheduled Events to reconcile.", flags: 64 });
       return;
@@ -3157,7 +3160,7 @@ async function handleManagerInteraction(interaction) {
 
   if (calendarType === "community" && action === "findnativeselect" && interaction.isStringSelectMenu()) {
     const nativeId = interaction.values[0];
-    const result = await beginNativeEventReconciliation(interaction.guild, interaction.guildId, nativeId, interaction.client);
+    const result = await beginNativeEventReconciliation(interaction.guild, interaction.guildId, nativeId, interaction.client, interaction);
     await interaction.reply(result.error ? { content: result.error, flags: 64 } : result.repaired ? { content: result.message, flags: 64 } : result.payload);
     return;
   }
@@ -3178,7 +3181,7 @@ async function handleManagerInteraction(interaction) {
       await interaction.reply({ content: "That Discord Scheduled Event is no longer available.", flags: 64 });
       return;
     }
-    const candidates = store.listUnlinkedCommunityEvents(interaction.guildId).filter((item) => item.title === native.name);
+    const candidates = store.listUnlinkedCommunityEvents(interaction.guildId).filter((item) => item.title === native.name && communityAuth.canManageEvent(interaction, item));
     await interaction.reply(reconciliationReviewPayload(native, candidates));
     return;
   }
@@ -3199,7 +3202,7 @@ async function handleManagerInteraction(interaction) {
       await interaction.update({ content: "That Discord Scheduled Event is no longer available.", components: [] });
       return;
     }
-    const candidates = store.listUnlinkedCommunityEvents(interaction.guildId).filter((item) => item.title === native.name);
+    const candidates = store.listUnlinkedCommunityEvents(interaction.guildId).filter((item) => item.title === native.name && communityAuth.canManageEvent(interaction, item));
     if (candidates.length < 2) {
       if (candidates.length === 1) {
         await interaction.update({ content: "That event now has one available Harmony match. Choose Link Existing again to link it.", components: reconciliationReviewComponents(native, candidates) });
@@ -3819,7 +3822,7 @@ async function handleManagerInteraction(interaction) {
     return;
   }
   if ((action === "edit" || action === "cancel") && interaction.isButton()) {
-    const events = upcomingCalendarEvents(interaction.guildId, calendarType);
+    const events = upcomingCalendarEvents(interaction.guildId, calendarType).filter(e => communityAuth.canManageEvent(interaction, e));
     if (!events.length) { await interaction.reply({ content: "There are no upcoming events in this calendar.", flags: 64 }); return; }
     await interaction.reply({ content: action === "edit" ? "Choose an event to edit." : "Choose an event to cancel.", components: managerEventSelect(calendarType, action === "edit" ? "editselect" : "cancelselect", events), flags: 64 });
     return;
@@ -4182,6 +4185,18 @@ async function handleManagerInteraction(interaction) {
   }
   if (action === "cancelno" && interaction.isButton()) {
     await interaction.update({ content: "Cancellation cancelled.", components: [] });
+    return;
+  }
+  if (calendarType === "community" && action === "publishown" && interaction.isButton()) {
+    const event = store.getEvent(interaction.guildId, Number(eventId));
+    if (!event || event.calendar_type !== "community" || !event.event_date) {
+      await interaction.reply({ content: "That community event is no longer available.", flags: 64 }); return;
+    }
+    await interaction.deferReply({ flags: 64 });
+    try {
+      await publishMonthlyCalendar(interaction.client, interaction.guildId, "community", event.event_date.slice(0, 7));
+      await interaction.editReply("Published/refreshed this event's month in the existing community schedule.");
+    } catch (error) { await interaction.editReply(error.message); }
     return;
   }
   if (action === "view" && interaction.isButton()) {

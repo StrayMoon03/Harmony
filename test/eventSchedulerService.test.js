@@ -3195,7 +3195,7 @@ test("fresh recurring adoption canonicalizes a stale series and hands only its b
   store.createSeriesOccurrence(guildId, seriesId, { occurrenceIndex: 1, eventAt: "2026-08-29T01:00:00.000Z", eventEndAt: null }, anchor);
   store.createSeriesOccurrence(guildId, seriesId, { occurrenceIndex: 2, eventAt: "2026-09-05T01:00:00.000Z", eventEndAt: null }, anchor);
   const guild = { scheduledEvents: { fetch: async () => native } };
-  const added = await addNativeEventToCalendar({ guildId, user: { id: "admin" }, guild }, native.id, "Episodes 1 & 2", { 0: "Episodes 1 & 2", 1: "Episodes 3 & 4", 2: "Episodes 5 & 6" }, "2026-10-31", true, "Kdrama default");
+  const added = await addNativeEventToCalendar({ guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild }, native.id, "Episodes 1 & 2", { 0: "Episodes 1 & 2", 1: "Episodes 3 & 4", 2: "Episodes 5 & 6" }, "2026-10-31", true, "Kdrama default");
   const rows = store.listSeriesEvents(guildId, seriesId);
   assert.equal(added.id, anchorId);
   assert.deepEqual(rows.map((row) => row.event_date), ["2026-10-16", "2026-10-23", "2026-10-30"]);
@@ -3219,7 +3219,7 @@ test("recurring adoption converts a prior adopted one-off instead of creating a 
     eventTimezone: "UTC", timezone: "UTC", calendarType: "community", category: "other", createdBy: "admin", discordEventOrigin: "adopted",
   });
   const guild = { scheduledEvents: { fetch: async () => native } };
-  const added = await addNativeEventToCalendar({ guildId, user: { id: "admin" }, guild }, native.id, "Episodes 1 & 2");
+  const added = await addNativeEventToCalendar({ guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild }, native.id, "Episodes 1 & 2");
   const rows = store.listSeriesEvents(guildId, added.recurrence_series_id);
   assert.equal(added.id, existingId);
   assert.equal(rows.length, 3);
@@ -3292,7 +3292,7 @@ test("adopting a recurring occurrence already projected in Harmony reuses its se
   const projected = store.createSeriesOccurrence(guildId, seriesId, { occurrenceIndex: 1, eventAt: "2099-12-10T23:00:00.000Z", eventEndAt: null }, anchor);
   const native = { id: "native-recurring-dedupe", name: "Friday K-Drama", description: "Native details", scheduledStartAt: new Date(projected.event_at), recurrenceRule: { startAt: new Date("2099-12-03T23:00:00Z"), frequency: 2, interval: 1, byWeekday: [4], count: 3 } };
   const guild = { scheduledEvents: { fetch: async () => native } };
-  const interaction = { guildId, user: { id: "admin" }, guild };
+  const interaction = { guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild };
   const adopted = await addNativeEventToCalendar(interaction, native.id, "Episodes 3 & 4");
   assert.equal(adopted.id, anchor.id);
   assert.equal(store.listSeriesEvents(guildId, seriesId).length, 3);
@@ -3317,7 +3317,7 @@ test("native adoption does not hijack an unrelated one-off event with the same t
     calendarType: "community", category: "community", createdBy: "admin",
   });
   const guild = { scheduledEvents: { fetch: async () => native } };
-  const adopted = await addNativeEventToCalendar({ guildId, user: { id: "admin" }, guild }, native.id, "Episodes 5 & 6");
+  const adopted = await addNativeEventToCalendar({ guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild }, native.id, "Episodes 5 & 6");
   assert.notEqual(adopted.id, ordinaryId);
   assert.equal(store.getEvent(guildId, ordinaryId).discord_event_id, null);
   assert.equal(store.getEventByDiscordId(guildId, native.id).id, adopted.id);
@@ -3568,7 +3568,7 @@ test("adopted Discord recurring events project future calendar rows and reminder
   };
   let nativeCreates = 0;
   const guild = { scheduledEvents: { fetch: async () => native, create: async () => { nativeCreates += 1; throw new Error("must not create native events"); } } };
-  const interaction = { guildId, user: { id: "admin" }, guild };
+  const interaction = { guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild };
   const anchorId = await addNativeEventToCalendar(interaction, native.id);
   const anchor = store.getEvent(guildId, anchorId.id);
   assert.equal(anchor.discord_event_id, native.id);
@@ -3686,7 +3686,7 @@ test("adopted native presentation timezone persists across recurrence sync and s
     scheduledEndAt: new Date("2026-10-17T02:00:00.000Z"),
     recurrenceRule: { startAt: new Date("2026-08-22T01:00:00.000Z"), frequency: 2, interval: 1, byWeekday: [5], count: 3 },
   };
-  const interaction = { guildId, user: { id: "admin" }, guild: { scheduledEvents: { fetch: async () => native } } };
+  const interaction = { guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild: { scheduledEvents: { fetch: async () => native } } };
   const added = await addNativeEventToCalendar(interaction, native.id, "", { 0: "One", 1: "Two" }, "2026-10-24", true, "Default", "America/Mexico_City");
   let rows = store.listSeriesEvents(guildId, added.recurrence_series_id);
   assert.ok(rows.length >= 2);
@@ -3711,7 +3711,7 @@ test("adopted native presentation timezone persists across recurrence sync and s
 test("one-off adopted native event persists the selected presentation timezone without changing its instant", async () => {
   const guildId = `native-timezone-oneoff-${Date.now()}`;
   const native = { id: "native-mexico-oneoff", name: "One-off", scheduledStartAt: new Date("2026-10-17T01:00:00.000Z") };
-  const interaction = { guildId, user: { id: "admin" }, guild: { scheduledEvents: { fetch: async () => native } } };
+  const interaction = { guildId, memberPermissions: { has: () => true }, user: { id: "admin" }, guild: { scheduledEvents: { fetch: async () => native } } };
   const added = await addNativeEventToCalendar(interaction, native.id, "Details", null, null, false, null, "America/Mexico_City");
   assert.equal(added.event_at, "2026-10-17T01:00:00.000Z");
   assert.equal(added.event_timezone, "America/Mexico_City");
