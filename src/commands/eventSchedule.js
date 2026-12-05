@@ -3,7 +3,6 @@ const {
   SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require("discord.js");
 const store = require("../stores/eventSchedulerStore");
 const {
@@ -61,8 +60,6 @@ const data = new SlashCommandBuilder()
     .addStringOption((o) => o.setName("description").setDescription("Short calendar details").setMaxLength(300))
     .addBooleanOption((o) => o.setName("all-day").setDescription("Show a date without a time")));
 
-data.addSubcommand((sub) => sub.setName("review").setDescription("Review your Discord community events for the existing schedule"));
-
 data.addSubcommand((sub) => sub
   .setName("setup-calendar")
   .setDescription("Configure the two monthly calendar channels")
@@ -101,20 +98,11 @@ async function execute(interaction) {
   await interaction.deferReply({ flags: 64 });
   const action = interaction.options.getSubcommand();
   const admin = isAdmin(interaction);
-  if (!admin && (!communityAuth.isCommunityModerator(interaction) || !["create", "list", "cancel", "update", "review"].includes(action))) {
+  if (!admin && (!communityAuth.isCommunityModerator(interaction) || !["create", "list", "cancel", "update", "calendar"].includes(action))) {
     await interaction.editReply("Only server admins can use these scheduling settings."); return;
   }
-  if (!admin && ["create", "update"].includes(action) && interaction.options.getString("calendar") && interaction.options.getString("calendar") !== "community") {
+  if (!admin && ["create", "update", "calendar"].includes(action) && interaction.options.getString("calendar") && interaction.options.getString("calendar") !== "community") {
     await interaction.editReply("Moderators can only schedule their own community events."); return;
-  }
-  if (action === "review") {
-    const payload = await require('../services/eventSchedulerService').nativeReconciliationPickerPayload(interaction.guild, 0, interaction);
-    payload.components = [...(payload.components || []), new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("harmony-manager:community:edit").setLabel(admin ? "Manage Community Events" : "Manage My Community Events").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("harmony-manager:community:add").setLabel("Create Community Event").setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId("harmony-manager:community:cancel").setLabel(admin ? "Cancel Community Event" : "Cancel My Event").setStyle(ButtonStyle.Danger)
-    )];
-    await interaction.editReply(payload); return;
   }
   if (action === "setup-manager") {
     try {
@@ -168,9 +156,9 @@ async function execute(interaction) {
     return;
   }
   if (action === "list") {
-    const events = (admin ? store.listEvents(interaction.guildId) : require('../services/eventSchedulerService').upcomingCalendarEvents(interaction.guildId, "community")).filter(e => communityAuth.canManageEvent(interaction, e));
+    const events = store.listEvents(interaction.guildId).filter(e => communityAuth.canManageEvent(interaction, e));
     await interaction.editReply(events.length
-      ? events.map((event) => admin ? `#${event.id} — **${event.title}** in <#${event.destination_channel_id}> (${event.pending_count} upcoming)` : `#${event.id} — **${event.title}** (${event.event_date}). Use /harmony-schedule review to manage your event.`).join("\n")
+      ? events.map((event) => `#${event.id} — **${event.title}** in <#${event.destination_channel_id}> (${event.pending_count} upcoming)`).join("\n")
       : "There are no upcoming scheduled events.");
     return;
   }
@@ -257,6 +245,10 @@ async function execute(interaction) {
       return;
     }
     const preview = interaction.options.getBoolean("preview") || false;
+    if (!admin && !preview) {
+      try { communityAuth.assertOwnedMonth(interaction, month); }
+      catch (error) { await interaction.editReply(error.message); return; }
+    }
     const settings = store.getCalendarChannels(interaction.guildId);
     const channelId = calendarType === "stray_kids" ? settings?.stray_kids_channel_id : settings?.community_channel_id;
     const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;

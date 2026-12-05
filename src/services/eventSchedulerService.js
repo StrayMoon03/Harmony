@@ -403,7 +403,6 @@ function youtifulEditPanel(event) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId(`harmony-manager:community:editannouncementpick:${event.id}`).setLabel("📣 Announcements").setStyle(ButtonStyle.Secondary),
         require("./eventRoomLinkManager").eventEntry(event),
-        new ButtonBuilder().setCustomId(`harmony-manager:community:publishown:${event.id}`).setLabel("Publish / Refresh Schedule").setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId(`harmony-manager:community:done:${event.id}`).setLabel("Done").setStyle(ButtonStyle.Success)
       ),
     ],
@@ -4185,18 +4184,6 @@ async function handleManagerInteraction(interaction) {
   }
   if (action === "cancelno" && interaction.isButton()) {
     await interaction.update({ content: "Cancellation cancelled.", components: [] });
-    return;
-  }
-  if (calendarType === "community" && action === "publishown" && interaction.isButton()) {
-    const event = store.getEvent(interaction.guildId, Number(eventId));
-    if (!event || event.calendar_type !== "community" || !event.event_date) {
-      await interaction.reply({ content: "That community event is no longer available.", flags: 64 }); return;
-    }
-    await interaction.deferReply({ flags: 64 });
-    try {
-      await publishMonthlyCalendar(interaction.client, interaction.guildId, "community", event.event_date.slice(0, 7));
-      await interaction.editReply("Published/refreshed this event's month in the existing community schedule.");
-    } catch (error) { await interaction.editReply(error.message); }
     return;
   }
   if (action === "view" && interaction.isButton()) {

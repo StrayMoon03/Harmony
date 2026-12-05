@@ -2,13 +2,22 @@
 const { randomBytes } = require("node:crypto");
 const { ActionRowBuilder: Row, ButtonBuilder: Button, ButtonStyle: Style, UserSelectMenuBuilder: Users, StringSelectMenuBuilder: Select, ChannelSelectMenuBuilder: Channels, ModalBuilder: Modal, TextInputBuilder: Input, TextInputStyle, PermissionFlagsBits: P } = require("discord.js");
 const { isAdminRoomAuthorized } = require("./adminAuthorization");
+const communityAuth = require("./communityEventAuthorization");
 const store = require("../stores/eventRoomLinkStore");
 const events = require("../stores/eventSchedulerStore");
 const service = require("./eventRoomLinkService");
 const { getDb } = require("../db/sqlite");
 const sessions = new Map(), TTL = 20 * 60000;
 const safe = { allowedMentions: { parse: [] } };
-const permitted = i => Boolean(i.guildId && (isAdminRoomAuthorized(i) || i.memberPermissions?.has?.(P.ManageEvents)));
+const permitted = i => Boolean(i.guildId && (communityAuth.isScheduleAdmin(i) || communityAuth.isCommunityModerator(i) || i.memberPermissions?.has?.(P.ManageEvents)));
+const ownerOnly = i => !communityAuth.isScheduleAdmin(i) && communityAuth.isCommunityModerator(i);
+const owns = (s, event) => communityAuth.ownsEvent({ guildId: s.guild, user: { id: s.user } }, event);
+function currentEvent(i, s) {
+  const event = events.getEvent(s.guild, s.event);
+  if (!event || event.calendar_type !== s.calendarType) throw Error("This event was cancelled or changed. Choose it again.");
+  if (s.ownerOnly) communityAuth.assertEvent(i, event);
+  return event;
+}
 const id = (s, action, extra = "") => `harmony-room-links:${s.token}:${action}${extra ? ":" + extra : ""}`;
 const button = (s, action, text, style = Style.Secondary, extra = "") => new Button().setCustomId(id(s, action, extra)).setLabel(text).setStyle(style);
 function entry(calendarType) { return new Button().setCustomId(`harmony-room-links:open:${calendarType}`).setLabel("Send Room Links by DM").setStyle(Style.Secondary); }
@@ -16,11 +25,11 @@ function eventEntry(event) { return new Button().setCustomId(`harmony-room-links
 function create(i, calendarType) {
   for (const [key, s] of sessions) if (s.expires <= Date.now()) sessions.delete(key);
   if (sessions.size >= 500) sessions.delete(sessions.keys().next().value);
-  const s = { token: randomBytes(8).toString("hex"), guild: i.guildId, channel: i.channelId, user: i.user.id, calendarType, page: 0, expires: Date.now() + TTL, manual: new Map() };
+  const s = { token: randomBytes(8).toString("hex"), guild: i.guildId, channel: i.channelId, user: i.user.id, calendarType, ownerOnly: ownerOnly(i), page: 0, expires: Date.now() + TTL, manual: new Map() };
   sessions.set(s.token, s); return s;
 }
 function list(s) {
-  const rows = getDb().prepare("SELECT * FROM scheduled_events WHERE guild_id=? AND calendar_type=? AND cancelled_at IS NULL ORDER BY COALESCE(event_date,substr(event_at,1,10)),id").all(s.guild, s.calendarType).filter(e => { try { return service.validDay(e, new Date()); } catch { return false; } });
+  const rows = getDb().prepare("SELECT * FROM scheduled_events WHERE guild_id=? AND calendar_type=? AND cancelled_at IS NULL ORDER BY COALESCE(event_date,substr(event_at,1,10)),id").all(s.guild, s.calendarType).filter(e => (!s.ownerOnly || owns(s, e))).filter(e => { try { return service.validDay(e, new Date()); } catch { return false; } });
   s.page = Math.min(Math.max(0, s.page), Math.max(0, Math.ceil(rows.length / 25) - 1));
   const slice = rows.slice(s.page * 25, s.page * 25 + 25);
   s.offered = slice.map(e => String(e.id));
@@ -53,6 +62,7 @@ async function result(i, s, ids) {
 function page(s, notice = "") {
   const event = events.getEvent(s.guild, s.event);
   if (!event) throw Error("This event was cancelled or is no longer available.");
+  if (s.ownerOnly && !owns(s, event)) throw Error("You can only manage room links for community events you created.");
   const members = store.members(s.guild, s.event), settings = store.settings(s.guild, s.event), t = service.timing(event, settings?.local_time || "09:00");
   const jobKey = randomBytes(8).toString("hex");
   s.manual.set(jobKey, members.map(m => m.user_id));
@@ -79,9 +89,16 @@ async function handle(i) {
     if (token === "event") {
       const event = events.getEvent(i.guildId, Number(action));
       if (!event) { await i.reply({ ...safe, content: "This event is no longer available.", flags: 64 }); return true; }
+      if (ownerOnly(i)) {
+        try { communityAuth.assertEvent(i, event); }
+        catch (error) { await i.reply({ ...safe, content: error.message, flags: 64 }); return true; }
+      }
       calendarType = event.calendar_type;
     }
     if (!["community", "stray_kids"].includes(calendarType)) return true;
+    if (ownerOnly(i) && calendarType !== "community") {
+      await i.reply({ ...safe, content: "You can only manage room links for community events you created.", flags: 64 }); return true;
+    }
     s = create(i, calendarType);
     if (token === "event") s.event = Number(action);
     await i.deferReply({ flags: 64 });
@@ -93,6 +110,10 @@ async function handle(i) {
   if (!s || s.expires <= Date.now() || s.guild !== i.guildId || s.channel !== i.channelId || s.user !== i.user.id) {
     await i.reply({ ...safe, content: "This private room-link setup expired or belongs to someone else. Open it from the Schedule Manager.", flags: 64 }); return true;
   }
+  if (s.ownerOnly && !communityAuth.isScheduleAdmin(i) && !communityAuth.isCommunityModerator(i)) {
+    await i.reply({ ...safe, content: "Your event-management access has changed. Reopen the Schedule Manager.", flags: 64 }); return true;
+  }
+  s.ownerOnly = !communityAuth.isScheduleAdmin(i) && (s.ownerOnly || communityAuth.isCommunityModerator(i));
   if (s.busy) { await i.reply({ ...safe, content: "This message action is already running. Please wait.", flags: 64 }); return true; }
   s.expires = Date.now() + TTL;
   s.busy = true;
@@ -106,8 +127,7 @@ async function handle(i) {
       if (!s.offered?.includes(i.values[0])) throw Error("Choose an event from this page.");
       s.event = Number(i.values[0]); await i.update(page(s));
     } else {
-      const event = events.getEvent(s.guild, s.event);
-      if (!event || event.calendar_type !== s.calendarType) throw Error("This event was cancelled or changed. Choose it again.");
+      const event = currentEvent(i, s);
       if (action === "add") {
         await i.deferUpdate();
         const ids = [...new Set(i.values)];
@@ -116,13 +136,16 @@ async function handle(i) {
           const member = await i.guild.members.fetch({ user, force: true });
           if (member.guild.id !== s.guild || member.user.bot) throw Error("Choose human members of this server.");
         }
+        currentEvent(i, s);
         store.add(s.guild, s.event, ids, i.user.id);
         await i.editReply(page(s, "Members saved. No messages were sent."));
       } else if (action === "remove") {
+        currentEvent(i, s);
         store.remove(s.guild, s.event, i.values); await i.update(page(s, "Selected members removed. Unsent messages will stop."));
       } else if (action === "room") {
         await i.deferUpdate();
         await service.resolveRoom(i.client, event, i.values[0]);
+        currentEvent(i, s);
         store.configure(s.guild, s.event, { roomId: i.values[0] === event.event_channel_id ? null : i.values[0] }, i.user.id);
         await i.editReply(page(s, "Button link saved. Messages will go to members’ DMs; nothing will be posted in that room."));
       } else if (action === "schedule") {
@@ -139,6 +162,7 @@ async function handle(i) {
         if (t.due <= now || !service.validDay(event, now)) throw Error("Choose a future time on the event day, or use Send Now.");
         if (event.event_end_at && t.due.getTime() >= Date.parse(event.event_end_at)) throw Error("Choose a time before this event finishes.");
         await service.resolveRoom(i.client, event, store.settings(s.guild, s.event)?.room_id);
+        currentEvent(i, s);
         store.configure(s.guild, s.event, { localTime: clock }, i.user.id);
         store.schedule(s.guild, s.event, true, selected);
         delete s.scheduleUsers;
@@ -146,6 +170,7 @@ async function handle(i) {
         service.reconcile(now);
         await i.editReply(page(s, `Scheduled for ${t.day} at ${clock} (${t.timezone}). No message was sent now.`));
       } else if (action === "stop") {
+        currentEvent(i, s);
         store.schedule(s.guild, s.event, false); await i.update(page(s, "Event-day messages stopped for this event."));
       } else if (action === "send") {
         const users = s.manual.get(extra);
@@ -154,12 +179,14 @@ async function handle(i) {
         await i.editReply(page(s, "**Sending private DMs…** A delivered or failed result will appear here."));
         if (!service.validDay(event, new Date())) throw Error("This event has finished. Choose an upcoming event.");
         await service.resolveRoom(i.client, event, store.settings(s.guild, s.event)?.room_id);
+        currentEvent(i, s);
         const now = new Date(), ids = store.enqueue(s.guild, s.event, users, `manual:${s.guild}:${s.event}:${s.token}:${extra}`, "manual", now.toISOString(), now);
         for (const row of store.due(now).filter(r => ids.includes(r.id))) await service.deliver(i.client, row.id, { now });
         await result(i, s, ids);
       } else if (action === "retry") {
         await i.deferUpdate();
         await i.editReply(page(s, "**Checking delivery and retrying…**"));
+        currentEvent(i, s);
         store.retry(s.guild, s.event);
         const now = new Date();
         const ids = store.deliveries(s.guild, s.event).map(r => r.id);
@@ -172,7 +199,7 @@ async function handle(i) {
     const response = { ...safe, content: error.message };
     if (i.deferred) {
       const current = events.getEvent(s.guild, s.event);
-      const view = current ? page(s) : list(s);
+      const view = current && (!s.ownerOnly || owns(s, current)) ? page(s) : list(s);
       await i.editReply({ ...view, content: ("**Private DM was not completed**\n" + error.message + "\n\n" + view.content).slice(0, 1900) });
       if (i.followUp) await i.followUp({ ...safe, content: "**Private DM was not completed**\n" + error.message, flags: 64 });
     } else await i.reply({ ...response, flags: 64 });

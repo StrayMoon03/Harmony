@@ -38,7 +38,7 @@ async function assertNative(i, id) {
   return native;
 }
 const CREATE = new Set(['add','ystype','ystitle','ysdetails','ystimezone','yschannel','ysrecurrence','ysrecurrenceconfig','ysnative','addcategory','addmodal']);
-const EVENT = new Set(['publishown','editselect','cancelselect','editkeep','recurrencescope','editannouncementpick','editdetails','editdetailsmodal','edittzpick','edittypepick','edittype','editchannelpick','editchannel','editmodal','edittimezone','description','descriptionmodal','done','cancelconfirm','cancelscope','cancelno','ysannounce','ysannouncepage','ysannounce-no','ysannouncemodal','ysannouncechannel','ysannouncetiming']);
+const EVENT = new Set(['editselect','cancelselect','editkeep','recurrencescope','editannouncementpick','editdetails','editdetailsmodal','edittzpick','edittypepick','edittype','editchannelpick','editchannel','editmodal','edittimezone','description','descriptionmodal','done','cancelconfirm','cancelscope','cancelno','ysannounce','ysannouncepage','ysannounce-no','ysannouncemodal','ysannouncechannel','ysannouncetiming']);
 const NATIVE = new Set(['reviewnative','nativechoose','nativeadd','nativeaddscope','nativeaddtimezone','nativeaddcutoff','nativeaddcutoffcontinue','nativeaddseriescontinue','nativeaddseriesmodal','nativeaddsinglemodal','nativeaddmodal','keepnative','nativedismiss','linknative','nativelinkselect','nativelinkscope','nativelinktimezone','nativelinkcutoff','nativelinkcutoffcontinue','nativelinkseriescontinue','nativelinkseriesmodal','nativelinkmodal']);
 async function authorizeManager(i) {
   const p = i.customId.split(':'), action = p[2];
@@ -48,7 +48,8 @@ async function authorizeManager(i) {
   }
   if (isScheduleAdmin(i)) return;
   if (!isCommunityModerator(i) || p[1] !== 'community') throw new Error('Only server admins can use these controls.');
-  if (CREATE.has(action) || ['edit','cancel','findnative','cancelno'].includes(action)) return;
+  if (CREATE.has(action) || ['edit','cancel','findnative','cancelno','view','viewmodal'].includes(action)) return;
+  if (action === 'publish') { assertOwnedMonth(i, p[3]); return; }
   if (action === 'findnativeselect') { await assertNative(i, i.values?.[0]); return; }
   if (NATIVE.has(action)) {
     const linking = (action.startsWith('nativelink') && action !== 'nativelinkselect') || action === 'linknative';
@@ -61,4 +62,20 @@ async function authorizeManager(i) {
   const id = ['editselect','cancelselect'].includes(action) ? i.values?.[0] : ['editkeep','recurrencescope','cancelscope'].includes(action) ? p[4] : p[3];
   assertEvent(i, store().getEvent(i.guildId, Number(id)));
 }
-module.exports = { isScheduleAdmin, isCommunityModerator, ownsEvent, canManageEvent, assertEvent, assertNative, authorizeManager };
+// The existing month publication button has no event ID. Require an owned
+// event in that month, then use the unchanged publisher and configured channel.
+function assertOwnedMonth(i, month) {
+  if (isScheduleAdmin(i)) return;
+  if (!isCommunityModerator(i) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) {
+    throw new Error('Choose a month containing a community event you created.');
+  }
+  const start = new Date(month + '-01T00:00:00.000Z');
+  const end = new Date(start); end.setUTCMonth(end.getUTCMonth() + 1);
+  const events = store().listCalendarEvents(i.guildId, 'community',
+    new Date(start.getTime() - 172800000).toISOString(),
+    new Date(end.getTime() + 172800000).toISOString());
+  const own = events.find(e => ownsEvent(i, e) && (e.event_date || e.event_at || '').slice(0, 7) === month);
+  if (!own) throw new Error('You can only publish a month containing a community event you created.');
+  assertEvent(i, own);
+}
+module.exports = { isScheduleAdmin, isCommunityModerator, ownsEvent, canManageEvent, assertEvent, assertNative, assertOwnedMonth, authorizeManager };
