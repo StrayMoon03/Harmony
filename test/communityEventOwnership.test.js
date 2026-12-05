@@ -117,7 +117,9 @@ test('existing View / Preview is available and existing publication denies month
   assert.equal(f.sent.length,0);
   event(f,'mod',{calendarType:'stray_kids'}); await scheduler.handleEventSchedulerInteraction(f.i); denied(f);
   assert.equal(f.sent.length,0);
-  f.i.customId='harmony-manager:community:publish:invalid'; await scheduler.handleEventSchedulerInteraction(f.i); denied(f);
+  f.i.customId='harmony-manager:community:publish:invalid'; await scheduler.handleEventSchedulerInteraction(f.i);
+  assert.match(f.responses.at(-1).content,/^Choose a month containing a community event you created/);
+  assert.equal(f.sent.length,0);
 });
 test('existing announcement buttons save timing, announce now and retain another moderator announcements',async()=>{
   const f=fixture(), own=event(f), other=event(f,'other');
@@ -140,6 +142,13 @@ test('existing announcement buttons save timing, announce now and retain another
 
 test('Discord-created own event uses the unchanged Harmony reconciliation notice and existing Add to Calendar flow',async()=>{
   const f=fixture(), n=native(f,'dashboard-native');
+  // Reconciliation and calendar messages are distinct real Discord messages.
+  const noticeEdits=[];
+  const notice={id:'reconciliation-notice',channelId:f.channel.id,edit:async payload=>{noticeEdits.push(payload);return notice;}};
+  const calendar={id:'existing-calendar-message',channelId:f.channel.id,edit:async payload=>{f.edited.push(payload);return calendar;}};
+  f.channel.send=async payload=>{f.sent.push(payload);return notice;};
+  f.channel.messages.fetch=async id=>id===notice.id?notice:id===calendar.id?calendar:null;
+
   store.setReconciliationChannel(f.i.guildId,f.channel.id);
   store.setCalendarChannels(f.i.guildId,'unchanged-official',f.channel.id);
   store.savePublishedCalendar(f.i.guildId,'community','2099-07',0,f.channel.id,'existing-calendar-message');
@@ -153,5 +162,8 @@ test('Discord-created own event uses the unchanged Harmony reconciliation notice
   modal(f.i,{description:'Reviewed by creator'}); await scheduler.handleEventSchedulerInteraction(f.i);
   const saved=store.getEventByDiscordId(f.i.guildId,n.id);
   assert.ok(saved); assert.equal(saved.created_by,'mod'); assert.equal(f.edited.length,1);
+  assert.equal(noticeEdits.length,1); assert.deepEqual(noticeEdits[0].components,[]);
+  assert.equal(store.listPublishedCalendars(f.i.guildId,'community','2099-07')[0].message_id,calendar.id);
+  assert.equal(store.getCalendarChannels(f.i.guildId).stray_kids_channel_id,'unchanged-official');
   assert.equal(f.sent.length,1);
 });

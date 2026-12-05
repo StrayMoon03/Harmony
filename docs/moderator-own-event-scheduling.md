@@ -1,18 +1,40 @@
 # PR #367 correction — preserve the existing calendar dashboard
 
-## Review status
+## Final verification status
 
-**BLOCKED pending execution of the corrected Node regression suites.**
-The development executor failed to start (environment offline / executor
-configuration capabilities unavailable). GitHub remained available, so the
-correction and regression source were prepared directly on the existing PR
-branch. No merge, deployment, restart, live data/configuration change, live
-publication, DM or Tracker activation has been performed.
+**PASS relative to unchanged main; STOP FOR Q REVIEW.**
+The development environment is working again. The exact requested head
+`0461bbf1611bc54888ddaa957bcf41da2ee94e19` was loaded from GitHub and all
+268 source/test/package/review-document blobs matched. Unchanged main
+`aa7a0b210e13cebbd0c3531a1a0f003a3d457a74` matched all 265 executable
+source/test/package blobs. Both full suites ran sequentially with matching
+fixtures/dependencies/Tracker checkout and separate fresh local SQLite databases.
 
-The earlier results (41 new tests, 62 focused tests, and 1437 full passes with
-9 main-baseline failures) describe the superseded head
-`fd835135d8dfba54f2a6f61587f477b29fd22786`. They are **not** evidence that this
-corrected head passes. Do not approve rollout using those old counts.
+The requested head had two failing test assertions in addition to the nine main
+baseline failures. These were corrected without changing any production code:
+
+- The invalid-month test now asserts the actual safe denial and zero sends.
+- The event-reconciliation fixture now models distinct notice/calendar messages,
+  verifies the notice is disabled, and verifies the existing calendar message is
+  updated once without replacing its ID or destination.
+
+An initial run using reused local test data also exposed a candidate-ID/
+announcement-ID collision in a pre-existing test assertion. Fresh per-run
+SQLite databases remove that harness contamination on both main and the PR;
+no application logic or existing test was changed to suppress it.
+
+| Check | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Requested head, full sequential (fresh DB) | 1453 | 11 | 0 |
+| Final corrected focused suite | 113 | 0 | 0 |
+| Final corrected full sequential | 1455 | 9 | 0 |
+| Unchanged main, full sequential | 1396 | 9 | 0 |
+
+Final failing test names are identical to main; no new failures or skipped tests.
+All production JavaScript remains byte-identical to the requested reviewed head.
+The follow-up changes only the regression fixture/assertions and this report.
+No merge, deployment, restart, live data/configuration change, live publication,
+DM or Tracker activation has been performed.
 
 ## Correction to the owner's requirements
 
@@ -79,25 +101,19 @@ retry behavior, workers and the DM delivery service/store are not redesigned or
 changed. Admin oversight and pre-existing non-moderator Manage Events access
 remain intact. No test DM is sent to Discord.
 
-## Checks completed without the executor
+## Preservation and supplemental checks
 
-- JavaScript syntax compilation of all corrected JavaScript source/test files.
-- 35 assertions evaluating the actual authorization source against mocked
-  staff/store/Discord boundaries: own versus other events, official events,
-  forged actions, month publication, native creator, revoked roles and mixed
-  series.
-- 14 assertions evaluating the actual DM manager plus authorization source with
-  mocked builders/stores/delivery: owned selection/enrollment/scheduling/sending/
-  stopping, all eight other-owner mutation routes and role revocation.
-- Exact source comparisons for 17 existing UI/workflow sections, including the
-  manager panels, community edit panel, announcement buttons and interaction
-  flow, publisher, reconciliation buttons and DM entry/receipt helpers.
-- The DM delivery service and store remain unchanged.
+The earlier isolated JavaScript checks passed (35 authorization assertions and
+14 DM assertions). They have now been supplemented by the real Node/discord.js/
+SQLite focused and full suites above.
 
-These isolated checks do not replace Node, discord.js, SQLite, worker or full
-combined regressions.
+Exact source comparisons confirm the manager panels, community edit panel,
+announcement controls, publication functions, reconciliation buttons and DM
+entry/receipt helpers preserve their existing implementations. The DM delivery
+service/store, official Radar and Owner Calendar files are unchanged from main.
+Admin/moderator event controls are compared directly by the regression suite.
 
-## Regression source prepared; execution required
+## Regression coverage and executed commands
 
 The corrected ownership tests retain creation, review, Add to Calendar,
 ownership attacks, editing/rescheduling, cancellation, recurring scopes and
@@ -113,21 +129,31 @@ forged/stale selections, each DM mutation action, role revocation, cancellation
 during room resolution and retained admin oversight. Existing delivery/retry/
 deduplication regressions remain present and unchanged.
 
-Once the development executor is available, run:
+Executed with a fresh temporary database per focused/full run:
 
 ```sh
-node --test --test-reporter=tap --test-concurrency=1 test/communityEventOwnership.test.js test/eventRoomLinks.test.js test/eventScheduleCommand.test.js test/eventSchedulePhase2Command.test.js test/eventSchedulerPhase2.test.js test/eventSchedulerPhase3A.test.js test/eventSchedulerStore.test.js test/commandSchema.test.js
-TRACKER_TEST_SOURCE_DIR=/path/to/reviewed/tracker node --test --test-reporter=tap --test-concurrency=1
+HARMONY_DB_PATH=/fresh/test/run.sqlite node --test --test-reporter=tap --test-concurrency=1 test/communityEventOwnership.test.js test/eventRoomLinks.test.js test/eventScheduleCommand.test.js test/eventSchedulePhase2Command.test.js test/eventSchedulerPhase2.test.js test/eventSchedulerPhase3A.test.js test/eventSchedulerStore.test.js test/commandSchema.test.js
+HARMONY_DB_PATH=/another/fresh/test/run.sqlite TRACKER_TEST_SOURCE_DIR=/path/to/reviewed/tracker node --test --test-reporter=tap --test-concurrency=1
 ```
 
-Repeat the full sequential suite on unchanged current main with the same Tracker
-checkout and fixtures. Compare exact failing test names, not only totals.
-The previous baseline had nine failures; the corrected head is not yet verified.
+The full sequential suite was also executed on unchanged main with a separate
+fresh database and the same Tracker checkout/fixtures. Its nine failing names
+match the final PR run exactly:
+
+- production-sized YouTube description renders a bounded preview and approves through the real inbox path
+- dismissal and approval remove only resolved candidates from the visibly refreshed pending count
+- manager panels stay scoped to their calendar
+- startup refresh updates only already-configured manager panels
+- manager setup and startup refresh clear stale Owner Calendar embeds without replacing panels or publications
+- owner-corrected handoff reaches existing target Schedule Manager inbox without publication
+- Owner Event Workspace persistence columns migrate independently of Schedule Manager panels
+- Ignore refreshes existing Schedule Manager references without changing their panel type
+- reclassification of unchanged observations preserves discovery identity and Ignore/Watching/Resolved relationships
 
 ## Release gate
 
-STOP FOR Q REVIEW. Keep PR #367 draft and unmerged until the corrected suites
-run and Q reviews the exact head.
+STOP FOR Q REVIEW. Keep PR #367 draft and unmerged until Q reviews the final
+exact head and these completed regression results.
 
 Any later merge/deployment/restart requires separate owner approval; main already
 has Railway auto-deploy configured. No new dependencies, environment variables,
