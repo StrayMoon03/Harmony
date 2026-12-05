@@ -80,6 +80,10 @@ async function pollRadar(client, guildId, options = {}) {
     if (!settings?.enabled) return [];
     store.ensureSources(guildId, options.adapters || SOURCES);
     const results = [];
+    const exportTracker = async () => {
+      try { await require("./visualTrackerService").exportRadar(guildId, options); }
+      catch { console.warn("[visual-tracker] configuration_or_delivery_failed; Radar polling retained"); }
+    };
     // Providers have independent HTTP budgets and progress concurrently. Delivery
     // can drain saved work while a slow provider is still spending its budget.
     const sync = client ? () => require("./radarDiscord").syncRadarChannel(client, guildId) : async () => {};
@@ -88,6 +92,7 @@ async function pollRadar(client, guildId, options = {}) {
       const adapter = (options.adapters || SOURCES).find((candidate) => candidate.key === source.provider);
       if (adapter) results.push(await pollSource(source, adapter, options));
     }));
+    await exportTracker();
     if (client) {
       // Separate delivery failure from provider polling and retain all observations.
       const { syncRadarChannel } = require("./radarDiscord");

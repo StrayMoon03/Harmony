@@ -113,10 +113,10 @@ test('compact Radar has only title, date, time, category and source; no article,
 test('destination chooser defaults to Youtiful STAY, exposes Harmony and explicitly names final action', async () => {
   const f = fixture(); const body = await open(f), cs = components(body);
   const options = cs.find(c => c.custom_id?.includes(':destination:')).options;
-  assert.deepEqual(options.map(o => [o.label, o.default]), [['Youtiful STAY Calendar', true], ['Harmony Server Calendar', false]]);
-  assert.ok(cs.some(c => c.label === 'Add to Youtiful STAY Calendar'));
+  assert.deepEqual(options.map(o => [o.label, o.default]), [['Stray Kids Calendar — Youtiful STAY Discord', true], ['Community Calendar — Harmony Discord', false]]);
+  assert.ok(cs.some(c => c.label === 'Add to Stray Kids Calendar — Youtiful STAY Discord'));
   const harmony = (await interact(f, control(body, 'destination'), { values: ['harmony'] })).body;
-  assert.ok(components(harmony).some(c => c.label === 'Add to Harmony Server Calendar'));
+  assert.ok(components(harmony).some(c => c.label === 'Add to Community Calendar — Harmony Discord'));
 });
 
 test('opening, editing, refreshing and reopening a draft never creates events, receipts or translations', async t => {
@@ -143,7 +143,7 @@ test('final explicit Add creates a real calendar event and resolved receipt atom
   body = (await interact(f, control(body, 'type'), { values: ['shopping'] })).body;
   const source = store.supportingSources(f.discovery.id);
   const result = (await send(f, body)).body;
-  assert.match(result.embeds[0].toJSON().title, /Added to Youtiful STAY Calendar/);
+  assert.match(result.embeds[0].toJSON().title, /Added to Stray Kids Calendar — Youtiful STAY Discord/);
   const d = store.getDiscovery(f.guild.id, f.discovery.id), outcome = JSON.parse(d.handoff_result);
   const e = calendar.getEvent(f.target.id, outcome.record.id);
   assert.equal(e.title, entry.title); assert.equal(e.event_date, entry.date); assert.equal(e.event_at, '2026-11-20T04:00:00.000Z');
@@ -199,7 +199,7 @@ test('Harmony destination uses its existing community calendar only and leaves e
   const before = calendar.getEvent(f.target.id, old);
   let b = await edit(f, await open(f), entry); b = (await interact(f, control(b, 'destination'), { values: ['harmony'] })).body;
   const done = (await send(f, b)).body;
-  assert.match(done.embeds[0].toJSON().title, /Harmony Server Calendar/);
+  assert.match(done.embeds[0].toJSON().title, /Community Calendar — Harmony Discord/);
   const result = JSON.parse(store.getDiscovery(f.guild.id, f.discovery.id).handoff_result);
   assert.equal(result.guildId, f.guild.id); assert.equal(result.record.calendar_type, 'community');
   assert.deepEqual(calendar.getEvent(f.target.id, old), before);

@@ -157,6 +157,7 @@ client.once("clientReady", async () => {
   console.log(`💜 Harmony is online as ${client.user.username}!`);
   startTrackerBridgePreflight(client);
   startTrackerBridgeReceiver();
+  require("./services/visualTrackerService").startPreflight(client);
 
   // Remove stale global copies left by earlier deployments. Harmony now
   // publishes one clean command set directly inside each server.

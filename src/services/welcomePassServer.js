@@ -72,8 +72,10 @@ function readJsonBody(request) {
 function startWelcomePassServer(client) {
   const port = Number(process.env.PORT || 3000);
   const handleSessionRefresh = startSessionRefreshWebService(client);
+  const handleTrackerCalendar = require("./visualTrackerService").handler(client);
 
   const server = http.createServer(async (request, response) => {
+    if (await handleTrackerCalendar(request, response)) return;
     if (await handleSessionRefresh(request, response)) return;
     const url = new URL(request.url, "http://localhost");
 
