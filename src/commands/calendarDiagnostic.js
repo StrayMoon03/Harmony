@@ -1,7 +1,7 @@
 const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags, EmbedBuilder } = require('discord.js');
 const diagnostic = require('../services/calendarDestinationDiagnostic');
 const data = new SlashCommandBuilder().setName('harmony-calendar-diagnostic')
-  .setDescription('Owner-only read-only verification of the existing SKZ calendar')
+  .setDescription('Administrator-only read-only verification of the existing SKZ calendar')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator).setDMPermission(false);
 const show = value => value === true ? 'PASS' : value === false ? 'FAIL' : 'UNVERIFIED';
 function payload(result) {
@@ -25,8 +25,8 @@ async function execute(interaction) {
   } catch (error) {
     const code = error instanceof diagnostic.DiagnosticError ? error.code : 'VERIFICATION_UNAVAILABLE';
     const safe = { WRONG_SERVER: 'UNAVAILABLE: this diagnostic is restricted to its configured server.',
-      OWNER_REQUIRED: 'DENIED: only the current server owner can run this diagnostic.',
-      OWNER_UNVERIFIED: 'UNVERIFIED: current owner authentication could not be confirmed.',
+      ADMIN_REQUIRED: 'DENIED: current Discord Administrator permission is required in this server.',
+      ADMIN_UNVERIFIED: 'UNVERIFIED: current administrator permissions could not be confirmed.',
       RATE_LIMITED: 'UNAVAILABLE: wait 30 seconds between diagnostic attempts.' };
     await interaction.editReply({ content: safe[code] || 'UNVERIFIED: the diagnostic could not complete.', embeds: [], allowedMentions: { parse: [] } });
   }
