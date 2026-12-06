@@ -79,12 +79,8 @@ function buildHomeComponents() {
 async function buildHomePayload() {
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
-    .setTitle("💜 HARMONY ADMIN CONTROLS")
-    .setDescription("Use these controls for Harmony’s community, system, and media tools. The Stray Kids and Youtiful Stays Schedule Manager panels in this channel remain your calendar controls.")
-    .addFields(
-      { name: "COMMUNITY", value: "Guard · Moderation History · Welcome Pass · Greetings · Member Counts", inline: false },
-      { name: "OTHER ADMIN TOOLS", value: "Collections · Status / Health · Media & Errors · Concert Countdowns", inline: false },
-    );
+    .setTitle("HARMONY | CONTROL CENTER")
+    .setDescription("Community management and system tools");
   return { embeds: [embed], components: buildHomeComponents(), allowedMentions: { parse: [] } };
 }
 
@@ -1124,25 +1120,28 @@ async function syncLiveCounter(guild, channel, snapshot) {
   const counts = snapshot || await memberCountService.getMemberCounts(guild);
   const roles = counts.privateCounts;
   const week = memberCountStore.getWeeklyMemberCountActivity(guild.id);
-  const payload = pagePayload("👥 YOUTIFUL STAY — LIVE MEMBER COUNT", [
-    `**Total Members:** ${roles.total}`,
-    `**STAY:** ${roles.stay ?? "—"}`,
-    `**Bots:** ${roles.bots}`,
-    `**Admins:** ${roles.admins ?? "—"}`,
-    `**Moderators:** ${roles.moderators ?? "—"}`,
-    `**No Role:** ${roles.noRole ?? "—"}`,
-    ...(roles.noRole === null
-      ? ["", "Configure distinct STAY, Admin, and Moderator roles to show staff and No Role counts."]
-      : ["", "STAY includes everyone holding the role, including staff and bots."]),
-    "",
-    "**This week**",
-    `**Joined:** ${week.joined}`,
-    `**Left:** ${week.left}`,
-    `**Net change:** ${week.net > 0 ? "+" : ""}${week.net}`,
-  ].join("\n"));
+  const payload = pagePayload("YOUTIFUL STAY | LIVE MEMBERS", `**${roles.total}** Total Members`);
+  const signed = (value) => value > 0 ? `+${value}` : String(value);
+  payload.embeds[0].addFields(
+    { name: `${roles.stay ?? "—"} STAY`, value: "\u200b", inline: true },
+    { name: `${roles.noRole ?? "—"} No Role`, value: "\u200b", inline: true },
+    {
+      name: "\u200b",
+      value: [
+        `${roles.admins ?? "—"} Admins · ${roles.moderators ?? "—"} Moderators · ${roles.bots} Bots`,
+        `This Week: ${signed(week.joined)} Joined · ${week.left} Left · ${signed(week.net)} Net`,
+        ...(roles.noRole === null ? ["Select distinct STAY, Admin, and Moderator roles in Member Counts."] : []),
+      ].join("\n"),
+      inline: false,
+    },
+  );
   const counter = await ensureRoomMessage(guild, channel, "counter", payload);
-  if (counter.embeds[0]?.description !== payload.embeds[0].data.description) {
-    if (counter.embeds[0]?.footer) payload.embeds[0].setFooter({ text: counter.embeds[0].footer.text });
+  const current = counter.embeds[0];
+  const next = payload.embeds[0].toJSON();
+  // STAY/No Role and weekly activity can change without changing total members.
+  if (current?.title !== next.title || current?.description !== next.description ||
+      JSON.stringify(current?.fields || []) !== JSON.stringify(next.fields || [])) {
+    if (current?.footer) payload.embeds[0].setFooter({ text: current.footer.text });
     await counter.edit(payload);
   }
   return counter;
