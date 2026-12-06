@@ -536,6 +536,7 @@ function fakeInteraction({ customId, kind, guildId, userId = "admin", values = [
     values,
     fields: { getTextInputValue: (name) => fields[name] || "" },
     responses: [],
+    acknowledgments: [],
     isButton: () => kind === "button",
     isStringSelectMenu: () => kind === "select",
     isChannelSelectMenu: () => kind === "channel",
@@ -543,7 +544,11 @@ function fakeInteraction({ customId, kind, guildId, userId = "admin", values = [
     isUserSelectMenu: () => kind === "user",
     isModalSubmit: () => kind === "modal",
     reply: async (payload) => { interaction.responses.push({ type: "reply", payload }); },
-    deferReply: async (payload) => { interaction.responses.push({ type: "deferReply", payload }); },
+    deferReply: async (payload) => {
+      interaction.deferred = true;
+      const nativeModal = kind === "modal" && /^harmony-manager:community:native/.test(customId);
+      (nativeModal ? interaction.acknowledgments : interaction.responses).push({ type: "deferReply", payload });
+    },
     followUp: async (payload) => { interaction.responses.push({ type: "followUp", payload }); },
     editReply: async (payload) => { interaction.responses.push({ type: "editReply", payload }); },
     showModal: async (modal) => { interaction.responses.push({ type: "modal", modal }); },
@@ -2408,7 +2413,8 @@ test("Review Event keeps reconciliation controls private and stale reviewers are
   assert.equal(link.responses[0].type, "modal");
   const linkSubmit = fakeInteraction({ customId: link.responses[0].modal.toJSON().custom_id, kind: "modal", guildId, guild, client, fields: { description: "" } });
   await handleEventSchedulerInteraction(linkSubmit);
-  assert.equal(linkSubmit.responses[0].type, "reply");
+  assert.deepEqual(linkSubmit.acknowledgments, [{ type: "deferReply", payload: { flags: 64 } }]);
+  assert.equal(linkSubmit.responses[0].type, "editReply");
   assert.match(linkSubmit.responses[0].payload.content, /Linked/);
   assert.ok(store.getEvent(guildId, candidateId).discord_event_id);
 
@@ -2819,7 +2825,8 @@ test("recurring Discord adoption uses separate paged Harmony descriptions for ea
     "description-2": "Episodes 5 & 6", "description-3": "Episodes 7 & 8",
   } });
   await handleEventSchedulerInteraction(pageOne);
-  assert.equal(pageOne.responses[0].type, "reply");
+  assert.deepEqual(pageOne.acknowledgments, [{ type: "deferReply", payload: { flags: 64 } }]);
+  assert.equal(pageOne.responses[0].type, "editReply");
   assert.match(pageOne.responses[0].payload.content, /Continue to the next occurrence descriptions/);
   const continueId = pageOne.responses[0].payload.components[0].components[0].toJSON().custom_id;
   const continuePage = fakeInteraction({ customId: continueId, kind: "button", guildId, guild, client });
