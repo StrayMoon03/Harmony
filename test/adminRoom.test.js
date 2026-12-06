@@ -138,7 +138,7 @@ test("Admin Room install, persistence, refresh, move, and off lifecycle", async 
   assert.equal(saved.channel_id, first.id);
   assert.equal(saved.enabled, 1);
   assert.equal(first.sent.length, 1);
-  assert.match(first.sent[0].payload.embeds[0].data.title, /ADMIN CONTROLS/);
+  assert.match(first.sent[0].payload.embeds[0].data.title, /CONTROL CENTER/);
 
   await room.execute(setupInteraction({ guild, action: "refresh" }));
   assert.equal(first.sent[0].editCalls.length, 1);
@@ -197,7 +197,7 @@ test("the persistent panel exposes direct non-schedule admin controls only", asy
   const controls = payload.components.flatMap((row) => row.components);
   const ids = controls.map((item) => item.data.custom_id);
 
-  assert.match(embed.title, /HARMONY ADMIN CONTROLS/);
+  assert.match(embed.title, /HARMONY \| CONTROL CENTER/);
   assert.doesNotMatch(JSON.stringify(payload), /Calendar & Events|Open Stray Kids Schedule Manager|Open Youtiful Stays Schedule Manager|Choose an Admin Room section/);
   assert.equal(payload.components.length, 2);
   assert.deepEqual(payload.components.map((row) => row.components.length), [5, 4]);
@@ -1455,10 +1455,12 @@ function liveRoomFixture(id, { publicStats = true } = {}) {
 }
 
 const countsService = require("../src/services/memberCountService");
-const counterTitle = "👥 YOUTIFUL STAY — LIVE MEMBER COUNT";
+const counterTitle = "YOUTIFUL STAY | LIVE MEMBERS";
 const liveCounters = (channel) => channel.sent.filter((message) =>
   !message.deleted && message.embeds[0]?.title === counterTitle);
-const counterText = (message) => message.embeds[0].description;
+const counterText = (message) => [message.embeds[0].description,
+  ...(message.embeds[0].fields || []).flatMap(field => [field.name, field.value]),
+].join("\n");
 
 test("live display is before the panel and reuses its persisted message across refresh and restart", async () => {
   const { guild, first, setMember } = liveRoomFixture("live-count-reuse");
@@ -1466,7 +1468,7 @@ test("live display is before the panel and reuses its persisted message across r
   await room.execute(setupInteraction({ guild, channel: first }));
   const [counter, controls] = first.sent;
   assert.equal(counter.embeds[0].title, counterTitle);
-  assert.match(controls.embeds[0].title, /ADMIN CONTROLS/);
+  assert.match(controls.embeds[0].title, /CONTROL CENTER/);
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, counter.id);
   assert.equal(roomStore.getDelivery(guild.id, "counter").channel_id, first.id);
   closeDb();
@@ -1476,9 +1478,15 @@ test("live display is before the panel and reuses its persisted message across r
 });
 
 function assertLiveCounts(counter, total, stay, admins, moderators, noRole, bots = 0) {
-  const text = counterText(counter);
-  for (const [label, value] of Object.entries({ "Total Members": total, STAY: stay, Bots: bots, Admins: admins, Moderators: moderators, "No Role": noRole })) {
-    assert.ok(text.split("\n").includes(`**${label}:** ${value}`), text);
+  const embed = counter.embeds[0];
+  assert.equal(embed.description, `**${total}** Total Members`);
+  assert.equal(embed.fields[0].name, `${stay} STAY`);
+  assert.equal(embed.fields[1].name, `${noRole} No Role`);
+  assert.equal(embed.fields[0].inline, true);
+  assert.equal(embed.fields[1].inline, true);
+  assert.ok(embed.fields[2].value.startsWith(`${admins} Admins · ${moderators} Moderators · ${bots} Bots\n`));
+  if ([stay, admins, moderators, noRole, bots].every(Number.isInteger)) {
+    assert.equal(stay + admins + moderators + noRole + bots, total);
   }
 }
 
@@ -1499,13 +1507,13 @@ test("live display updates on join, leave, and all three role grants and removal
   countsService.observeMembershipChange(entrant, "join");
   await runDebounce();
   assertLiveCounts(counter, 1, 0, 0, 0, 1);
-  assert.match(counterText(counter), /Joined:\*\* 1\n\*\*Left:\*\* 0\n\*\*Net change:\*\* \+1/);
+  assert.match(counterText(counter), /This Week: \+1 Joined · 0 Left · \+1 Net/);
 
   const changes = [
     [{ stay: true }, [1, 0, 0, 0]],
-    [{ stay: true, isModerator: true }, [1, 0, 1, 0]],
-    [{ stay: true, isModerator: true, isAdmin: true }, [1, 1, 0, 0]],
-    [{ stay: true, isModerator: true }, [1, 0, 1, 0]],
+    [{ stay: true, isModerator: true }, [0, 0, 1, 0]],
+    [{ stay: true, isModerator: true, isAdmin: true }, [0, 1, 0, 0]],
+    [{ stay: true, isModerator: true }, [0, 0, 1, 0]],
     [{ stay: true }, [1, 0, 0, 0]],
     [{}, [0, 0, 0, 1]],
   ];
@@ -1524,7 +1532,7 @@ test("live display updates on join, leave, and all three role grants and removal
   const botWithStay = setMember("bot", { bot: true, stay: true, isAdmin: true, isModerator: true });
   countsService.scheduleMemberCountRoleRefresh(bot, botWithStay);
   await runDebounce();
-  assertLiveCounts(counter, 2, 1, 0, 0, 1, 1);
+  assertLiveCounts(counter, 2, 0, 0, 0, 1, 1);
   assert.deepEqual(stats.map((channel) => channel.name), [
     "👥 Total Members: 1", "💜 Stay Role: 0", "⚠️ No Stay Role: 1",
   ]);
@@ -1532,17 +1540,17 @@ test("live display updates on join, leave, and all three role grants and removal
   members.delete("entrant");
   countsService.observeMembershipChange(entrant, "leave");
   await runDebounce();
-  assertLiveCounts(counter, 1, 1, 0, 0, 0, 1);
+  assertLiveCounts(counter, 1, 0, 0, 0, 0, 1);
   members.delete("bot");
   countsService.observeMembershipChange(botWithStay, "leave");
   await runDebounce();
   assertLiveCounts(counter, 0, 0, 0, 0, 0);
-  assert.match(counterText(counter), /Joined:\*\* 1\n\*\*Left:\*\* 1\n\*\*Net change:\*\* 0/);
+  assert.match(counterText(counter), /This Week: \+1 Joined · 1 Left · 0 Net/);
   assert.deepEqual(liveCounters(first), [counter]);
   assert.equal(fullFetches, 0, "join, leave, and role events can use the complete Discord member cache");
 });
 
-test("private counts overlap STAY with staff and bots while public counters stay human-only", async () => {
+test("private categories are mutually exclusive while public STAY still includes human staff", async () => {
   const { guild, first, stats, setMember } = liveRoomFixture("live-count-overlap");
   setMember("admin-stay", { isAdmin: true, stay: true });
   setMember("mod-stay", { isModerator: true, stay: true });
@@ -1553,11 +1561,11 @@ test("private counts overlap STAY with staff and bots while public counters stay
   setMember("bot-without-roles", { bot: true });
   await room.execute(setupInteraction({ guild, channel: first }));
   const [counter] = liveCounters(first);
-  assertLiveCounts(counter, 7, 4, 2, 1, 1, 2);
-  assert.match(counterText(counter), /STAY includes everyone holding the role, including staff and bots/);
+  assertLiveCounts(counter, 7, 1, 2, 1, 1, 2);
+  assert.doesNotMatch(counterText(counter), /STAY includes everyone|including staff and bots/);
   const snapshot = await countsService.getMemberCounts(guild);
   assert.deepEqual(snapshot.privateCounts, {
-    total: 7, stay: 4, bots: 2, admins: 2, moderators: 1, noRole: 1,
+    total: 7, stay: 1, bots: 2, admins: 2, moderators: 1, noRole: 1,
   });
   await countsService.refreshMemberCounts(guild);
   const publicNames = stats.map((channel) => channel.name);
@@ -1565,7 +1573,7 @@ test("private counts overlap STAY with staff and bots while public counters stay
 
   getDb().prepare("UPDATE member_count_accounting SET exclude_staff = 0 WHERE guild_id = ?").run(guild.id);
   await countsService.refreshMemberCounts(guild);
-  assertLiveCounts(counter, 7, 4, 2, 1, 1, 2);
+  assertLiveCounts(counter, 7, 1, 2, 1, 1, 2);
   assert.deepEqual(stats.map((channel) => channel.name), publicNames);
   assert.deepEqual(liveCounters(first), [counter]);
 });
@@ -1641,7 +1649,7 @@ test("rate limiting queues one retry, preserves the display and leaves, then app
   await new Promise(setImmediate);
   assert.equal(fetches, 2);
   assertLiveCounts(counter, 1, 0, 0, 0, 1);
-  assert.match(counterText(counter), /Left:\*\* 1/);
+  assert.match(counterText(counter), /1 Left/);
   assert.deepEqual(liveCounters(first), [counter]);
   t.mock.timers.tick(60_000);
   await new Promise(setImmediate);
@@ -1671,14 +1679,14 @@ test("Refresh Now reports public and private failures separately", async () => {
   assert.equal(stats[0].name, "👥 Total Members: 1");
 });
 
-test("live display reports STAY when staff setup is incomplete", async () => {
+test("live display marks exclusive categories unavailable when staff setup is incomplete", async () => {
   const { guild, first, stats, setMember } = liveRoomFixture("live-count-missing-staff");
   guild.roles.cache.delete("configured-mod");
   setMember("member", { stay: true });
   await room.execute(setupInteraction({ guild, channel: first }));
   const [counter] = liveCounters(first);
-  assertLiveCounts(counter, 1, 1, "—", "—", "—");
-  assert.match(counterText(counter), /Configure distinct STAY, Admin, and Moderator roles/);
+  assertLiveCounts(counter, 1, "—", "—", "—", "—");
+  assert.match(counterText(counter), /Select distinct STAY, Admin, and Moderator roles/);
   await countsService.refreshMemberCounts(guild);
   assert.equal(stats[1].name, "💜 Stay Role: 1");
 });
@@ -1804,4 +1812,61 @@ test("moving the admin room retires the old display and off/on restores one in t
   const [turnedOn] = liveCounters(next);
   assert.equal(liveCounters(next).length, 1);
   assert.ok(BigInt(roomStore.getPanel(guild.id).message_id) > BigInt(turnedOn.id));
+});
+
+test("every role combination belongs to exactly one private category without changing public counts", async () => {
+  const { guild, first, setMember } = liveRoomFixture("exclusive-all-role-combinations");
+  for (let mask = 0; mask < 16; mask++) {
+    const member = setMember(`member-${mask}`, {
+      bot: Boolean(mask & 8), isAdmin: Boolean(mask & 4),
+      isModerator: Boolean(mask & 2), stay: Boolean(mask & 1),
+    });
+    member.roles.cache.add("unrelated-role");
+  }
+  const result = await countsService.getMemberCounts(guild);
+  assert.deepEqual(result.privateCounts, { total: 16, stay: 1, admins: 4, moderators: 2, bots: 8, noRole: 1 });
+  assert.equal(result.total, 8);
+  assert.equal(result.publicStay, 4);
+  assert.equal(result.publicNoStay, 4);
+  await room.execute(setupInteraction({ guild, channel: first }));
+  assertLiveCounts(liveCounters(first)[0], 16, 1, 4, 2, 1, 8);
+});
+
+test("the owner's example partitions 66 synthetic accounts into 51 regular STAY and the remaining categories", async () => {
+  const { guild, first, setMember } = liveRoomFixture("exclusive-owner-example");
+  for (let n = 0; n < 51; n++) setMember(`stay-${n}`, { stay: true });
+  for (let n = 0; n < 3; n++) setMember(`admin-${n}`, { stay: true, isAdmin: true, isModerator: true });
+  for (let n = 0; n < 2; n++) setMember(`mod-${n}`, { stay: true, isModerator: true });
+  for (let n = 0; n < 5; n++) setMember(`bot-${n}`, { bot: true, stay: n === 0, isAdmin: true, isModerator: true });
+  for (let n = 0; n < 5; n++) setMember(`unclassified-${n}`);
+  await room.execute(setupInteraction({ guild, channel: first }));
+  const counter = liveCounters(first)[0];
+  assertLiveCounts(counter, 66, 51, 3, 2, 5, 5);
+  const embed = counter.embeds[0];
+  assert.equal(embed.title, "YOUTIFUL STAY | LIVE MEMBERS");
+  assert.equal(embed.fields.length, 3);
+  assert.equal(embed.fields[2].value, "3 Admins · 2 Moderators · 5 Bots\nThis Week: 0 Joined · 0 Left · 0 Net");
+  assert.deepEqual(counter.payload.components, []);
+  assert.equal(counter.payload.files, undefined);
+  assert.equal(embed.image, undefined);
+});
+
+test("compact counter refresh upgrades the existing message and preserves its recovery marker", async () => {
+  const { guild, first, setMember } = liveRoomFixture("compact-counter-upgrade");
+  setMember("stay", { stay: true });
+  await room.execute(setupInteraction({ guild, channel: first }));
+  const [counter, panel] = first.sent;
+  const marker = counter.embeds[0].footer.text;
+  const delivery = roomStore.getDelivery(guild.id, "counter");
+  counter.payload.embeds[0].setTitle("👥 YOUTIFUL STAY — LIVE MEMBER COUNT").setFields([]);
+  await countsService.refreshMemberCounts(guild);
+  assertLiveCounts(counter, 1, 1, 0, 0, 0);
+  assert.equal(counter.embeds[0].title, "YOUTIFUL STAY | LIVE MEMBERS");
+  assert.equal(counter.embeds[0].footer.text, marker);
+  assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, delivery.message_id);
+  assert.deepEqual(first.sent, [counter, panel]);
+  const edits = counter.editCalls.length;
+  await countsService.refreshMemberCounts(guild);
+  assert.equal(counter.editCalls.length, edits, "unchanged fields must not cause repeated edits");
+  assert.equal((await room.buildHomePayload()).embeds[0].data.fields, undefined);
 });
