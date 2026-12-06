@@ -178,7 +178,7 @@ async function getMemberCounts(guild, { reconcile = false } = {}) {
   const ready = roles.every(Boolean) && new Set(roles).size === roles.length;
   const privateCounts = {
     total: members.size,
-    stay: stayRoleId ? 0 : null,
+    stay: ready ? 0 : null,
     bots: 0,
     admins: ready ? 0 : null,
     moderators: ready ? 0 : null,
@@ -189,7 +189,6 @@ async function getMemberCounts(guild, { reconcile = false } = {}) {
   let humanStay = 0;
   for (const member of members.values()) {
     const hasStay = stayRoleId && member.roles.cache.has(stayRoleId);
-    if (hasStay) privateCounts.stay++;
     if (member.user.bot === true) {
       privateCounts.bots++;
       continue;
@@ -201,7 +200,8 @@ async function getMemberCounts(guild, { reconcile = false } = {}) {
 
     if (member.roles.cache.has(adminRoleId)) privateCounts.admins++;
     else if (member.roles.cache.has(moderatorRoleId)) privateCounts.moderators++;
-    else if (!hasStay) privateCounts.noRole++;
+    else if (hasStay) privateCounts.stay++;
+    else privateCounts.noRole++;
   }
   return {
     total: humanTotal,
