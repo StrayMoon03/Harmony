@@ -1,7 +1,7 @@
-// Temporary owner-only inspection. No application stores/migrations/audit writes.
+// Temporary administrator-only inspection. No application stores/migrations/audit writes.
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
+const { PermissionFlagsBits: P, PermissionsBitField, ChannelType } = require('discord.js');
 
 const GUILD_ID = '1516896083358253338';
 const CHANNEL_ID = '1537014114230997002';
@@ -21,16 +21,36 @@ function createDiagnostic({ dbPath = () => path.resolve(process.env.HARMONY_DB_P
   let lastAttempt = null;
   return async function verify({ client, guildId, actorId } = {}) {
     if (guildId !== GUILD_ID) throw new DiagnosticError('WRONG_SERVER');
-    const cached = client?.guilds?.cache?.get(GUILD_ID);
-    // A caller cannot select another server/actor through command options.
-    if (!actorId || cached?.ownerId !== actorId) throw new DiagnosticError('OWNER_REQUIRED');
+    // Actor identity comes only from the authenticated Discord interaction.
+    if (!actorId) throw new DiagnosticError('ADMIN_REQUIRED');
     const at = now();
     if (lastAttempt !== null && at - lastAttempt < COOLDOWN_MS) throw new DiagnosticError('RATE_LIMITED');
     lastAttempt = at; // In-memory only; errors and concurrent requests are bounded.
-    let guild;
-    try { guild = await client.guilds.fetch({ guild: GUILD_ID, force: true }); }
-    catch { throw new DiagnosticError('OWNER_UNVERIFIED'); }
-    if (guild?.id !== GUILD_ID || guild.ownerId !== actorId) throw new DiagnosticError('OWNER_REQUIRED');
+    let guild, administrator;
+    try {
+      guild = await client.guilds.fetch({ guild: GUILD_ID, force: true });
+      if (guild?.id !== GUILD_ID) throw new Error('guild_identity_unverified');
+      const [member, roles] = await Promise.all([
+        guild.members.fetch({ user: actorId, force: true, cache: false }),
+        guild.roles.fetch(),
+      ]);
+      if (member?.id !== actorId || member.guild?.id !== GUILD_ID || !roles?.get(GUILD_ID)) {
+        throw new Error('membership_unverified');
+      }
+      // Resolve only roles in the fresh API response. Guild role caches can
+      // retain a deleted role, and interaction permissions can be stale.
+      let bits = 0n;
+      for (const id of new Set([GUILD_ID, ...member.roles.cache.keys()])) {
+        const role = roles.get(id);
+        if (role) {
+          if (role.id !== id || role.guild?.id !== GUILD_ID) throw new Error('role_identity_unverified');
+          bits |= role.permissions.bitfield;
+        }
+      }
+      // Discord gives the current guild owner every effective guild permission.
+      administrator = guild.ownerId === actorId || new PermissionsBitField(bits).has(P.Administrator);
+    } catch { throw new DiagnosticError('ADMIN_UNVERIFIED'); }
+    if (!administrator) throw new DiagnosticError('ADMIN_REQUIRED');
 
     const result = { status: 'INCOMPLETE', serverId: GUILD_ID, expectedChannelId: CHANNEL_ID,
       savedChannelId: null, savedDestinationMatches: null, serverName: null, channelName: null,

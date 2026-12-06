@@ -1,11 +1,11 @@
 # Secure SKZ Calendar diagnostic — Q review
 
-This change is prepared only. No merge, deployment, restart, production query,
+This administrator-access correction is prepared only. No merge, deployment, restart, production query,
 Discord message, configuration change or Tracker activation has been performed.
 
 ## Implementation
 
-New `/harmony-calendar-diagnostic` command uses Harmony's existing authenticated
+The existing `/harmony-calendar-diagnostic` command uses Harmony's existing authenticated
 Discord interaction route. No HTTP endpoint, OAuth flow, shared secret, SSH key,
 Railway variable or additional dependency is introduced. The command has no
 options and accepts no caller-selected ID, file path, query or operation.
@@ -15,11 +15,22 @@ It is permanently scoped in code to this inspection:
 - Youtiful STAY server: `1516896083358253338`.
 - Expected existing SKZ Calendar channel: `1537014114230997002`.
 
-The command denies DMs, other servers, missing identities, ordinary members and
-administrators who are not the server owner. Cached ownership is an initial
-deny gate; a forced fresh Discord guild fetch must confirm the current owner
-before any database or channel inspection. A 30-second in-memory limit bounds
-repeated/concurrent owner requests, including failed requests.
+The command authorizes any current member with effective Discord Administrator
+permission in the fixed server. Actual server ownership is not required.
+It forces a fresh guild fetch, a fresh actor membership fetch with cache disabled,
+and a fresh complete role response before any SQLite or calendar-channel reads.
+Permissions are combined from the actor's currently assigned roles plus
+@everyone, using only roles in that fresh response. Stale interaction permission
+bits, cached member assignments, cached/deleted role permissions and role names
+cannot authorize the request. Discord's current guild owner retains implicit
+Administrator permission after fresh identity/membership checks.
+
+DMs, other servers, missing/mismatched identities, ordinary members and moderators
+without Administrator permission are denied. Manage Server, Manage Events or a
+staff-role label alone is insufficient. Fetch failures fail closed with fixed,
+secret-safe errors. A 30-second in-memory limit still bounds repeated/concurrent
+attempts, including failed authorization. No other Harmony command or global
+administrator permission helper is changed.
 
 `calendarDestinationDiagnostic` opens the existing database with Node's
 `DatabaseSync(..., { readOnly: true })`. `query_only=ON` applies only to that
@@ -59,8 +70,10 @@ automation, GitHub bridge and existing authentication behavior remain unchanged.
 real discord.js Guild/Channel/Member objects with mocked GET/fetch boundaries.
 No production token, database or Discord network call is used.
 
-Coverage includes owner/DM/server/admin rejection before protected reads, fresh
-owner transfer/revocation, errors with secret markers, no migrations or file
+Coverage includes non-owner Administrator access, effective owner permission,
+unauthorized/DM/server rejection before protected reads, current membership/role
+grants and revocations, deleted roles retained in cache, fresh identity and
+lookup failures, errors with secret markers, no migrations or file
 creation, database and WAL byte preservation, mismatched/corrupt destinations,
 fresh fetch options, role/everyone/member overrides, hidden channels, missing
 permissions, Administrator bypass, timeouts, channel type/identity mismatch,
@@ -73,18 +86,19 @@ node --test --test-reporter=tap --test-concurrency=1 test/calendarDestinationDia
 node --test --test-reporter=tap --test-concurrency=1
 ```
 
-Results against unchanged main `aa7a0b210e13cebbd0c3531a1a0f003a3d457a74`:
+Results against unchanged main `fea95986d2b63100f46a7edde8ed33b068fc31e0`:
 
 | Check | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: |
-| Diagnostic security/regression | 27 | 0 | 0 |
-| Focused combined compatibility | 324 | 0 | 0 |
-| Full sequential, proposed change | 1423 | 9 | 0 |
-| Full sequential, unchanged main | 1396 | 9 | 0 |
+| Diagnostic + command schema focused suite | 47 | 0 | 0 |
+| Full sequential, administrator correction | 1500 | 9 | 0 |
+| Full sequential, unchanged main | 1482 | 9 | 0 |
 
-The full runs have identical failing test names and no new failures. Existing
-baseline failures are not suppressed. Both full runs used the same reviewed
-Tracker checkout and test fixture inputs. The nine existing failures are:
+Full runs used matching dependencies, fixtures and the reviewed Tracker checkout,
+with separate fresh local SQLite databases and `--test-concurrency=1`. Every
+focused case is included in the final full run. All 271 source/test/package/review
+document blobs in the baseline matched GitHub. The final nine failures match
+unchanged main exactly; no tests were disabled or skipped. They are:
 
 - production-sized YouTube description renders a bounded preview and approves through the real inbox path
 - dismissal and approval remove only resolved candidates from the visibly refreshed pending count
@@ -110,9 +124,10 @@ Tracker checkout and test fixture inputs. The nine existing failures are:
 4. Normal startup registers the new slash command using the existing command
    registration path. It does NOT run the diagnostic automatically. No new bot
    permission is granted; insufficient existing access is reported as unverified.
-5. The actual owner of server `1516896083358253338` runs
-   `/harmony-calendar-diagnostic` there. Only that owner sees the ephemeral result.
-   No CLI login, token copying or new credential is required from the owner.
+5. Any member with current effective Administrator permission in server
+   `1516896083358253338` runs `/harmony-calendar-diagnostic` there. Only that
+   invoking administrator sees the ephemeral result. No CLI login, token copying
+   or new credential is required.
 6. Return the actual result for Q review. Do not treat local test IDs/results as
    production proof, and do not change any mismatched saved destination without
    separate approval. This verifies point-in-time permissions, not an actual send.
@@ -123,7 +138,7 @@ After verification, a separately reviewed cleanup removes the two command
 registration lines in `src/index.js` and the new command/service. The normal
 command-set registration on that approved cleanup deployment removes the slash
 command. No diagnostic state is persisted, so there is no database cleanup or
-credential revocation. Until then, the command remains owner-only, fixed-scope,
+credential revocation. Until then, the command remains Administrator-only, fixed-scope,
 read-only and rate-limited; it grants no calendar publication authority.
 
 STOP FOR Q REVIEW. Deployment is not authorized by this implementation request.
