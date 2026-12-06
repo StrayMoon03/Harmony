@@ -2750,16 +2750,20 @@ async function linkNativeEventToHarmony(interaction, nativeId, linkedId, descrip
   if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) {
     throw new Error("That Discord Scheduled Event has already been reviewed.");
   }
-  const linked = store.getEvent(interaction.guildId, Number(linkedId));
-  if (!linked) throw new Error("That Harmony event is no longer active.");
-  if (store.getEventByDiscordId(interaction.guildId, nativeId)) throw new Error("That native event is already linked.");
-  let native = null;
-  try { native = await interaction.guild?.scheduledEvents?.fetch(nativeId); } catch { native = null; }
-  if (!native) throw new Error("That Discord Scheduled Event is no longer available.");
-  const adopted = await adoptNativeIntoExistingEvent(interaction, native, linked, description, descriptions, cutoffDate, adoptSeries, genericDescription, presentationTimezone);
-  store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "linked");
-  await disableReconciliationNotice(interaction.client, interaction.guildId, nativeId);
-  managerDrafts.set(draftKey(interaction, "community", `announce-${adopted.id}`), { eventIds: announcementEventIds(interaction.guildId, adopted), linked: true, title: adopted.title });
+  let adopted;
+  try {
+    const linked = store.getEvent(interaction.guildId, Number(linkedId));
+    if (!linked) throw new Error("That Harmony event is no longer active.");
+    if (store.getEventByDiscordId(interaction.guildId, nativeId)) throw new Error("That native event is already linked.");
+    let native = null;
+    try { native = await interaction.guild?.scheduledEvents?.fetch(nativeId); } catch { native = null; }
+    if (!native) throw new Error("That Discord Scheduled Event is no longer available.");
+    adopted = await adoptNativeIntoExistingEvent(interaction, native, linked, description, descriptions, cutoffDate, adoptSeries, genericDescription, presentationTimezone);
+  } catch (error) {
+    recoverNativeCalendarClaim(interaction, nativeId, "linked");
+    throw error;
+  }
+  await finishNativeCalendarSave(interaction, nativeId, adopted, "linked");
   return adopted;
 }
 
@@ -2803,9 +2807,12 @@ async function handleEventSchedulerInteraction(interaction) {
     try {
       await handleManagerInteraction(interaction);
     } catch (error) {
-      console.error("Schedule Manager interaction failed:", error);
+      if (isNativeCalendarModal(interaction)) logNativeCalendarFailure("interaction", error);
+      else console.error("Schedule Manager interaction failed:", error);
       const payload = { content: "Harmony could not complete that scheduler action. Please try again.", flags: 64 };
-      if (!interaction.replied && !interaction.deferred) await interaction.reply(payload).catch((replyError) => console.error("Could not acknowledge Schedule Manager failure:", replyError));
+      if (isNativeCalendarModal(interaction) && interaction.deferred) {
+        await replyNativeCalendarModal(interaction, { content: payload.content, components: [] }).catch(error => logNativeCalendarFailure("response", error));
+      } else if (!interaction.replied && !interaction.deferred) await interaction.reply(payload).catch((replyError) => console.error("Could not acknowledge Schedule Manager failure:", replyError));
       else await interaction.followUp(payload).catch((followUpError) => console.error("Could not report Schedule Manager failure:", followUpError));
     }
     return true;
@@ -2899,9 +2906,75 @@ function isEventSchedulerInteraction(interaction) {
   );
 }
 
+// These submissions finish with a message, so acknowledge before authorization's
+// fresh Discord fetch. Components that open another modal must not be deferred.
+const NATIVE_CALENDAR_MODAL_ACTIONS = new Set([
+  "nativeaddsinglemodal", "nativeaddmodal", "nativeaddseriesmodal", "nativeaddcutoff",
+  "nativelinkmodal", "nativelinkseriesmodal", "nativelinkcutoff",
+]);
+function isNativeCalendarModal(interaction) {
+  const [prefix, calendarType, action] = (interaction.customId || "").split(":");
+  return prefix === "harmony-manager" && calendarType === "community" &&
+    interaction.isModalSubmit?.() && NATIVE_CALENDAR_MODAL_ACTIONS.has(action);
+}
+async function replyNativeCalendarModal(interaction, payload) {
+  const { flags, ...message } = payload;
+  return interaction.editReply(message);
+}
+function logNativeCalendarFailure(stage, error) {
+  // Discord REST errors can contain callback credentials. Never log the object.
+  console.error(`[scheduler-native-calendar] ${stage} failed code=${error?.code || "unknown"}`);
+}
+function recoverNativeCalendarClaim(interaction, nativeId, completedStatus) {
+  // Adoption may have persisted before a later operation threw. Keep that link
+  // and terminal state; only an owned claim with no persisted link can reopen.
+  const linked = store.getEventByDiscordId(interaction.guildId, nativeId);
+  store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, linked ? completedStatus : "open");
+}
+async function finishNativeCalendarSave(interaction, nativeId, added, status, eventIds = null) {
+  store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, status);
+  managerDrafts.set(draftKey(interaction, "community", `announce-${added.id}`), {
+    eventIds: eventIds || announcementEventIds(interaction.guildId, added), linked: true, title: added.title,
+  });
+  try { await disableReconciliationNotice(interaction.client, interaction.guildId, nativeId); }
+  catch (error) { logNativeCalendarFailure("notification", error); }
+}
+async function completeNativeCalendarAdd(interaction, nativeId, args) {
+  if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) {
+    await replyNativeCalendarModal(interaction, { content: "That Discord Scheduled Event has already been reviewed." });
+    return;
+  }
+  let added;
+  try { added = await addNativeEventToCalendar(interaction, nativeId, ...args); }
+  catch (error) {
+    recoverNativeCalendarClaim(interaction, nativeId, "added");
+    await replyNativeCalendarModal(interaction, { content: error.message });
+    return;
+  }
+  // Persistence is complete. Delivery errors must never reopen reconciliation.
+  await finishNativeCalendarSave(interaction, nativeId, added, "added", args[3] === false ? [added.id] : null);
+  try {
+    await replyNativeCalendarModal(interaction, {
+      content: `Added **${added.title}** to the Youtiful Stays calendar. Would you like to schedule announcements for this event?`,
+      components: announcementPrompt(added.id),
+    });
+  } catch (error) {
+    logNativeCalendarFailure("response", error);
+  } finally {
+    // A lost private receipt must not prevent refreshing an existing calendar.
+    await refreshPublishedCalendar(interaction.client, interaction.guildId, "community", added.event_date).catch(error => logNativeCalendarFailure("calendar refresh", error));
+  }
+}
+
 async function handleManagerInteraction(interaction) {
+  const nativeModal = isNativeCalendarModal(interaction);
+  if (nativeModal) await interaction.deferReply({ flags: 64 });
   try { await communityAuth.authorizeManager(interaction); }
-  catch (error) { await interaction.reply({ content: error.message, flags: 64 }); return; }
+  catch (error) {
+    if (nativeModal) await replyNativeCalendarModal(interaction, { content: error.message });
+    else await interaction.reply({ content: error.message, flags: 64 });
+    return;
+  }
   const parts = interaction.customId.split(":");
   if (parts[1] === "owner") return require("./ownerCalendarService").handle(interaction);
   if (parts[1] === "inbox" && interaction.isButton()) {
@@ -3252,14 +3325,14 @@ async function handleManagerInteraction(interaction) {
     const nativeId = parts[4];
     let native = null;
     try { native = await interaction.guild?.scheduledEvents?.fetch(nativeId); } catch { native = null; }
-    if (!native) { await interaction.reply({ content: "That Discord Scheduled Event is no longer available.", flags: 64 }); return; }
+    if (!native) { await replyNativeCalendarModal(interaction, { content: "That Discord Scheduled Event is no longer available.", flags: 64 }); return; }
     try {
       const linked = store.getEvent(interaction.guildId, Number(linkedId));
       const presentationTimezone = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId, linkedId))?.presentationTimezone || calendarPresentationTimezone(linked);
       const cutoffDate = nativeCutoffDate(interaction.fields.getTextInputValue("last-date"), native, presentationTimezone);
       nativeDescriptionDraft(native, linkedId, cutoffDate, interaction, presentationTimezone);
-      await interaction.reply({ content: `Harmony will manage occurrences through **${cutoffDate}**. Continue to enter each occurrence description.`, components: nativeDescriptionContinueComponents(`harmony-manager:community:nativelinkcutoffcontinue:${linkedId}:${nativeId}`), flags: 64 });
-    } catch (error) { await interaction.reply({ content: error.message, flags: 64 }); }
+      await replyNativeCalendarModal(interaction, { content: `Harmony will manage occurrences through **${cutoffDate}**. Continue to enter each occurrence description.`, components: nativeDescriptionContinueComponents(`harmony-manager:community:nativelinkcutoffcontinue:${linkedId}:${nativeId}`), flags: 64 });
+    } catch (error) { await replyNativeCalendarModal(interaction, { content: error.message, flags: 64 }); }
     return;
   }
   if (calendarType === "community" && action === "nativelinkcutoffcontinue" && interaction.isButton()) {
@@ -3287,36 +3360,42 @@ async function handleManagerInteraction(interaction) {
     const page = Number(parts[5]) || 0;
     const key = nativeDescriptionDraftKey(interaction, nativeId, linkedId);
     const draft = managerDrafts.get(key);
-    if (!draft) { await interaction.reply({ content: "That description workflow expired. Please start again.", flags: 64 }); return; }
+    if (!draft) { await replyNativeCalendarModal(interaction, { content: "That description workflow expired. Please start again.", flags: 64 }); return; }
     Object.assign(draft, collectNativeDescriptionDraft(interaction, draft.occurrences, page, draft));
     if (page + 1 < nativeDescriptionPageCount(draft.occurrences)) {
       managerDrafts.set(key, draft);
-      await interaction.reply({ content: "Saved this page. Continue to the next occurrence descriptions:", components: nativeDescriptionContinueComponents(`harmony-manager:community:nativelinkseriescontinue:${linkedId}:${nativeId}:${page + 1}`), flags: 64 });
+      await replyNativeCalendarModal(interaction, { content: "Saved this page. Continue to the next occurrence descriptions:", components: nativeDescriptionContinueComponents(`harmony-manager:community:nativelinkseriescontinue:${linkedId}:${nativeId}:${page + 1}`), flags: 64 });
       return;
     }
     managerDrafts.delete(key);
     const description = draft.descriptions["0"] || "";
+    let adopted;
     try {
-      const adopted = await linkNativeEventToHarmony(interaction, nativeId, linkedId, description, draft.descriptions, draft.cutoffDate, true, draft.genericDescription, draft.presentationTimezone);
-      await interaction.reply({ content: `Linked the native Discord event to **${adopted.title}**. Would you like to schedule announcements for this event?`, components: announcementPrompt(adopted.id), flags: 64 });
+      adopted = await linkNativeEventToHarmony(interaction, nativeId, linkedId, description, draft.descriptions, draft.cutoffDate, true, draft.genericDescription, draft.presentationTimezone);
     } catch (error) {
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "open");
-      await interaction.reply({ content: error.message || "Harmony could not link that event.", flags: 64 });
+      await replyNativeCalendarModal(interaction, { content: error.message || "Harmony could not link that event.", flags: 64 });
+      return;
     }
+    try {
+      await replyNativeCalendarModal(interaction, { content: `Linked the native Discord event to **${adopted.title}**. Would you like to schedule announcements for this event?`, components: announcementPrompt(adopted.id), flags: 64 });
+    } catch (error) { logNativeCalendarFailure("response", error); }
     return;
   }
   if (calendarType === "community" && action === "nativelinkmodal" && interaction.isModalSubmit()) {
     const linkedId = parts[3];
     const nativeId = parts[4];
     const description = interaction.fields.getTextInputValue("description");
+    let adopted;
     try {
       const draft = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId, linkedId));
-      const adopted = await linkNativeEventToHarmony(interaction, nativeId, linkedId, description, null, null, parts[5] !== "this", null, draft?.presentationTimezone);
-      await interaction.reply({ content: `Linked the native Discord event to **${adopted.title}**. Would you like to schedule announcements for this event?`, components: announcementPrompt(adopted.id), flags: 64 });
+      adopted = await linkNativeEventToHarmony(interaction, nativeId, linkedId, description, null, null, parts[5] !== "this", null, draft?.presentationTimezone);
     } catch (error) {
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "open");
-      await interaction.reply({ content: error.message || "Harmony could not link that event.", flags: 64 });
+      await replyNativeCalendarModal(interaction, { content: error.message || "Harmony could not link that event.", flags: 64 });
+      return;
     }
+    try {
+      await replyNativeCalendarModal(interaction, { content: `Linked the native Discord event to **${adopted.title}**. Would you like to schedule announcements for this event?`, components: announcementPrompt(adopted.id), flags: 64 });
+    } catch (error) { logNativeCalendarFailure("response", error); }
     return;
   }
   if (calendarType === "community" && action === "nativeadd" && interaction.isButton()) {
@@ -3351,13 +3430,13 @@ async function handleManagerInteraction(interaction) {
     const nativeId = eventId;
     let native = null;
     try { native = await interaction.guild?.scheduledEvents?.fetch(nativeId); } catch { native = null; }
-    if (!native) { await interaction.reply({ content: "That Discord Scheduled Event is no longer available.", flags: 64 }); return; }
+    if (!native) { await replyNativeCalendarModal(interaction, { content: "That Discord Scheduled Event is no longer available.", flags: 64 }); return; }
     try {
       const presentationTimezone = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId))?.presentationTimezone || DEFAULT_YOUTIFUL_TIMEZONE;
       const cutoffDate = nativeCutoffDate(interaction.fields.getTextInputValue("last-date"), native, presentationTimezone);
       nativeDescriptionDraft(native, null, cutoffDate, interaction, presentationTimezone);
-      await interaction.reply({ content: `Harmony will manage occurrences through **${cutoffDate}**. Continue to enter each occurrence description.`, components: nativeDescriptionContinueComponents(`harmony-manager:community:nativeaddcutoffcontinue:${nativeId}`), flags: 64 });
-    } catch (error) { await interaction.reply({ content: error.message, flags: 64 }); }
+      await replyNativeCalendarModal(interaction, { content: `Harmony will manage occurrences through **${cutoffDate}**. Continue to enter each occurrence description.`, components: nativeDescriptionContinueComponents(`harmony-manager:community:nativeaddcutoffcontinue:${nativeId}`), flags: 64 });
+    } catch (error) { await replyNativeCalendarModal(interaction, { content: error.message, flags: 64 }); }
     return;
   }
   if (calendarType === "community" && action === "nativeaddcutoffcontinue" && interaction.isButton()) {
@@ -3382,56 +3461,29 @@ async function handleManagerInteraction(interaction) {
     const page = Number(parts[4]) || 0;
     const key = nativeDescriptionDraftKey(interaction, nativeId);
     const draft = managerDrafts.get(key);
-    if (!draft) { await interaction.reply({ content: "That description workflow expired. Please start again.", flags: 64 }); return; }
+    if (!draft) { await replyNativeCalendarModal(interaction, { content: "That description workflow expired. Please start again.", flags: 64 }); return; }
     Object.assign(draft, collectNativeDescriptionDraft(interaction, draft.occurrences, page, draft));
     if (page + 1 < nativeDescriptionPageCount(draft.occurrences)) {
       managerDrafts.set(key, draft);
-      await interaction.reply({ content: "Saved this page. Continue to the next occurrence descriptions:", components: nativeDescriptionContinueComponents(`harmony-manager:community:nativeaddseriescontinue:${nativeId}:${page + 1}`), flags: 64 });
+      await replyNativeCalendarModal(interaction, { content: "Saved this page. Continue to the next occurrence descriptions:", components: nativeDescriptionContinueComponents(`harmony-manager:community:nativeaddseriescontinue:${nativeId}:${page + 1}`), flags: 64 });
       return;
     }
     managerDrafts.delete(key);
-    if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) { await interaction.reply({ content: "That Discord Scheduled Event has already been reviewed.", flags: 64 }); return; }
-    try {
-      const added = await addNativeEventToCalendar(interaction, nativeId, draft.genericDescription || "", draft.descriptions, draft.cutoffDate, true, draft.genericDescription, draft.presentationTimezone);
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "added");
-      await disableReconciliationNotice(interaction.client, interaction.guildId, nativeId);
-      managerDrafts.set(draftKey(interaction, calendarType, `announce-${added.id}`), { eventIds: announcementEventIds(interaction.guildId, added), linked: true, title: added.title });
-      await interaction.reply({ content: `Added **${added.title}** to the Youtiful Stays calendar. Would you like to schedule announcements for this event?`, components: announcementPrompt(added.id), flags: 64 });
-      await refreshPublishedCalendar(interaction.client, interaction.guildId, "community", added.event_date).catch(() => {});
-    } catch (error) {
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "open");
-      await interaction.reply({ content: error.message, flags: 64 });
-    }
+    await completeNativeCalendarAdd(interaction, nativeId, [draft.genericDescription || "", draft.descriptions, draft.cutoffDate, true, draft.genericDescription, draft.presentationTimezone]);
     return;
   }
   if (calendarType === "community" && action === "nativeaddsinglemodal" && interaction.isModalSubmit()) {
     const nativeId = eventId;
     const description = interaction.fields.getTextInputValue("description");
     const draft = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId));
-    if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) { await interaction.reply({ content: "That Discord Scheduled Event has already been reviewed.", flags: 64 }); return; }
-    try {
-      const added = await addNativeEventToCalendar(interaction, nativeId, description, null, null, false, null, draft?.presentationTimezone);
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "added");
-      await disableReconciliationNotice(interaction.client, interaction.guildId, nativeId);
-      managerDrafts.set(draftKey(interaction, calendarType, `announce-${added.id}`), { eventIds: [added.id], linked: true, title: added.title });
-      await interaction.reply({ content: `Added **${added.title}** to the Youtiful Stays calendar. Would you like to schedule announcements for this event?`, components: announcementPrompt(added.id), flags: 64 });
-      await refreshPublishedCalendar(interaction.client, interaction.guildId, "community", added.event_date).catch(() => {});
-    } catch (error) { store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "open"); await interaction.reply({ content: error.message, flags: 64 }); }
+    await completeNativeCalendarAdd(interaction, nativeId, [description, null, null, false, null, draft?.presentationTimezone]);
     return;
   }
   if (calendarType === "community" && action === "nativeaddmodal" && interaction.isModalSubmit()) {
     const nativeId = eventId;
     const description = interaction.fields.getTextInputValue("description");
-    if (!store.claimDiscordEventReconciliation(interaction.guildId, nativeId)) { await interaction.reply({ content: "That Discord Scheduled Event has already been reviewed.", flags: 64 }); return; }
-    try {
-      const draft = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId));
-      const added = await addNativeEventToCalendar(interaction, nativeId, description, null, null, false, null, draft?.presentationTimezone);
-      store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "added");
-      await disableReconciliationNotice(interaction.client, interaction.guildId, nativeId);
-      managerDrafts.set(draftKey(interaction, calendarType, `announce-${added.id}`), { eventIds: [added.id], linked: true, title: added.title });
-      await interaction.reply({ content: `Added **${added.title}** to the Youtiful Stays calendar. Would you like to schedule announcements for this event?`, components: announcementPrompt(added.id), flags: 64 });
-      await refreshPublishedCalendar(interaction.client, interaction.guildId, "community", added.event_date).catch(() => {});
-    } catch (error) { store.saveDiscordEventReconciliation(interaction.guildId, nativeId, null, "open"); await interaction.reply({ content: error.message, flags: 64 }); }
+    const draft = managerDrafts.get(nativeDescriptionDraftKey(interaction, nativeId));
+    await completeNativeCalendarAdd(interaction, nativeId, [description, null, null, false, null, draft?.presentationTimezone]);
     return;
   }
   if (calendarType === "community" && action === "linknative" && interaction.isButton()) {
