@@ -139,7 +139,7 @@ test("Admin Room install, persistence, refresh, move, and off lifecycle", async 
   assert.equal(saved.channel_id, first.id);
   assert.equal(saved.enabled, 1);
   assert.equal(first.sent.length, 1);
-  assert.match(first.sent[0].content, /\*\*HARMONY \| CONTROL CENTER\*\*/);
+  assert.match(first.sent[0].content, /\*\*🤖 HARMONY \| CONTROL CENTER\*\*/);
   assert.deepEqual(first.sent[0].embeds, []);
   const initialEdits = first.sent[0].editCalls.length;
 
@@ -200,7 +200,7 @@ test("the persistent panel exposes direct non-schedule admin controls only", asy
   const controls = payload.components.flatMap((row) => row.components);
   const ids = controls.map((item) => item.data.custom_id);
 
-  assert.equal(payload.content, "**HARMONY | CONTROL CENTER**\nCommunity management and system tools");
+  assert.equal(payload.content, "**🤖 HARMONY | CONTROL CENTER**\nCommunity management and system tools");
   assert.doesNotMatch(JSON.stringify(payload), /Calendar & Events|Open Stray Kids Schedule Manager|Open Youtiful Stays Schedule Manager|Choose an Admin Room section/);
   assert.equal(payload.components.length, 2);
   assert.deepEqual(payload.components.map((row) => row.components.length), [5, 4]);
@@ -1458,7 +1458,7 @@ function liveRoomFixture(id, { publicStats = true } = {}) {
 }
 
 const countsService = require("../src/services/memberCountService");
-const counterTitle = "YOUTIFUL STAY | LIVE MEMBERS";
+const counterTitle = "👥 YOUTIFUL STAY | LIVE MEMBERS";
 const liveCounters = (channel) => channel.sent.filter((message) =>
   !message.deleted && (message.content.startsWith(`**${counterTitle}**`) || message.embeds[0]?.title === counterTitle));
 const counterText = (message) => message.content;
@@ -1482,7 +1482,7 @@ test("live display is before the panel and reuses its persisted message across r
 function assertLiveCounts(counter, total, stay, admins, moderators, noRole, bots = 0) {
   assert.deepEqual(counter.embeds, []);
   const lines = counter.content.split("\n");
-  assert.equal(lines[0], "**YOUTIFUL STAY | LIVE MEMBERS**");
+  assert.equal(lines[0], "**👥 YOUTIFUL STAY | LIVE MEMBERS**");
   assert.equal(lines[1], `**${total}** Total Members`);
   assert.equal(lines[2], `**${stay} STAY** · **${noRole} No Role**`);
   assert.equal(lines[3], `${admins} Admins · ${moderators} Moderators · ${bots} Bots`);
@@ -1849,7 +1849,7 @@ test("the owner's example partitions 66 synthetic accounts into 51 regular STAY 
   await room.execute(setupInteraction({ guild, channel: first }));
   const counter = liveCounters(first)[0];
   assertLiveCounts(counter, 66, 51, 3, 2, 5, 5);
-  assert.equal(counter.content, "**YOUTIFUL STAY | LIVE MEMBERS**\n**66** Total Members\n**51 STAY** · **5 No Role**\n3 Admins · 2 Moderators · 5 Bots\nThis Week: 0 Joined · 0 Left · 0 Net");
+  assert.equal(counter.content, "**👥 YOUTIFUL STAY | LIVE MEMBERS**\n**66** Total Members\n**51 STAY** · **5 No Role**\n3 Admins · 2 Moderators · 5 Bots\nThis Week: 0 Joined · 0 Left · 0 Net");
   assert.deepEqual(counter.embeds, []);
   assert.deepEqual(counter.payload.components, []);
   assert.equal(counter.payload.files, undefined);
@@ -1940,14 +1940,14 @@ for (const kind of ["counter", "panel"]) test(`restart recovers a pending legacy
   await room.refreshConfiguredAdminRooms(client(guild));
   assert.equal(roomStore.getDelivery(guild.id, kind).message_id, target.id);
   assert.deepEqual(target.embeds, []);
-  assert.ok(target.content.startsWith(kind === "counter" ? `**${counterTitle}**` : "**HARMONY | CONTROL CENTER**"));
+  assert.ok(target.content.startsWith(kind === "counter" ? `**${counterTitle}**` : "**🤖 HARMONY | CONTROL CENTER**"));
   assert.doesNotMatch(target.content, /Harmony (counter|panel) ·/);
   assert.deepEqual(first.sent, [counter, panel]);
 });
 
 for (const kind of ["counter", "panel"]) test(`lost plain ${kind} send response is recovered after restart without a duplicate`, async () => {
   const { guild, first } = liveRoomFixture(`plain-lost-${kind}`);
-  const heading = kind === "counter" ? `**${counterTitle}**` : "**HARMONY | CONTROL CENTER**";
+  const heading = kind === "counter" ? `**${counterTitle}**` : "**🤖 HARMONY | CONTROL CENTER**";
   const send = first.send;
   first.send = async payload => {
     const message = await send(payload);
@@ -2002,4 +2002,31 @@ test("plain Control Center retains every button, denies non-admin actions, and l
     assert.match(calendar.content,/SCHEDULE MANAGER/);
     assert.ok(calendar.components.length);
   }
+});
+
+test("heading emojis update both existing plain messages after restart without replacing them", async () => {
+  const { guild, first, setMember } = liveRoomFixture("heading-emoji-upgrade");
+  setMember("stay", { stay:true });
+  await room.execute(setupInteraction({ guild, channel:first }));
+  const [counter, panel] = first.sent;
+  const expectedCounter = counter.content;
+  const expectedPanel = panel.content;
+  const buttons = panel.payload.components.map(row=>row.toJSON());
+  counter.payload.content = expectedCounter.replace("👥 ", "");
+  panel.payload.content = expectedPanel.replace("🤖 ", "");
+  const counterId = roomStore.getDelivery(guild.id, "counter").message_id;
+  const panelId = roomStore.getPanel(guild.id).message_id;
+  closeDb();
+  await room.refreshConfiguredAdminRooms(client(guild));
+  assert.equal(counter.content, expectedCounter);
+  assert.equal(panel.content, expectedPanel);
+  assert.deepEqual(counter.embeds, []);
+  assert.deepEqual(panel.embeds, []);
+  assert.deepEqual(panel.payload.components.map(row=>row.toJSON()), buttons);
+  assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, counterId);
+  assert.equal(roomStore.getPanel(guild.id).message_id, panelId);
+  assert.deepEqual(first.sent, [counter, panel]);
+  const edits = counter.editCalls.length;
+  await countsService.refreshMemberCounts(guild);
+  assert.equal(counter.editCalls.length, edits);
 });

@@ -78,7 +78,7 @@ function buildHomeComponents() {
 
 async function buildHomePayload() {
   return {
-    content: "**HARMONY | CONTROL CENTER**\nCommunity management and system tools",
+    content: "**🤖 HARMONY | CONTROL CENTER**\nCommunity management and system tools",
     embeds: [], components: buildHomeComponents(), allowedMentions: { parse: [] },
   };
 }
@@ -1121,7 +1121,7 @@ async function syncLiveCounter(guild, channel, snapshot) {
   const week = memberCountStore.getWeeklyMemberCountActivity(guild.id);
   const signed = (value) => value > 0 ? `+${value}` : String(value);
   const payload = { content: [
-    "**YOUTIFUL STAY | LIVE MEMBERS**",
+    "**👥 YOUTIFUL STAY | LIVE MEMBERS**",
     `**${roles.total}** Total Members`,
     `**${roles.stay ?? "—"} STAY** · **${roles.noRole ?? "—"} No Role**`,
     `${roles.admins ?? "—"} Admins · ${roles.moderators ?? "—"} Moderators · ${roles.bots} Bots`,
