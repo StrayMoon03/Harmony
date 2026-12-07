@@ -1120,28 +1120,24 @@ async function syncLiveCounter(guild, channel, snapshot) {
   const counts = snapshot || await memberCountService.getMemberCounts(guild);
   const roles = counts.privateCounts;
   const week = memberCountStore.getWeeklyMemberCountActivity(guild.id);
-  const payload = pagePayload("YOUTIFUL STAY | LIVE MEMBERS", `**${roles.total}** Total Members`);
   const signed = (value) => value > 0 ? `+${value}` : String(value);
-  payload.embeds[0].addFields(
-    { name: `${roles.stay ?? "—"} STAY`, value: "\u200b", inline: true },
-    { name: `${roles.noRole ?? "—"} No Role`, value: "\u200b", inline: true },
-    {
-      name: "\u200b",
-      value: [
-        `${roles.admins ?? "—"} Admins · ${roles.moderators ?? "—"} Moderators · ${roles.bots} Bots`,
-        `This Week: ${signed(week.joined)} Joined · ${week.left} Left · ${signed(week.net)} Net`,
-        ...(roles.noRole === null ? ["Select distinct STAY, Admin, and Moderator roles in Member Counts."] : []),
-      ].join("\n"),
-      inline: false,
-    },
-  );
+  const payload = pagePayload("YOUTIFUL STAY | LIVE MEMBERS", [
+    `**${roles.total}** Total Members`,
+    `**${roles.stay ?? "—"} STAY** · **${roles.noRole ?? "—"} No Role**`,
+    `${roles.admins ?? "—"} Admins · ${roles.moderators ?? "—"} Moderators · ${roles.bots} Bots`,
+    `This Week: ${signed(week.joined)} Joined · ${week.left} Left · ${signed(week.net)} Net`,
+    ...(roles.noRole === null ? ["Select distinct STAY, Admin, and Moderator roles in Member Counts."] : []),
+  ].join("\n"));
   const counter = await ensureRoomMessage(guild, channel, "counter", payload);
   const current = counter.embeds[0];
+  const hadFooter = Boolean(current?.footer);
+  // ensureRoomMessage has persisted the message ID before returning. Its send
+  // marker is still needed for pending/lost sends, but confirmed counters can
+  // now be recovered by ID without displaying that technical footer.
+  payload.embeds[0].setFooter(null);
   const next = payload.embeds[0].toJSON();
-  // STAY/No Role and weekly activity can change without changing total members.
   if (current?.title !== next.title || current?.description !== next.description ||
-      JSON.stringify(current?.fields || []) !== JSON.stringify(next.fields || [])) {
-    if (current?.footer) payload.embeds[0].setFooter({ text: current.footer.text });
+      current?.fields?.length || hadFooter) {
     await counter.edit(payload);
   }
   return counter;
