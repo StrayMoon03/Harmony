@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { ChannelType, GatewayRateLimitError, PermissionFlagsBits } = require("discord.js");
+const { EmbedBuilder, ChannelType, GatewayRateLimitError, PermissionFlagsBits } = require("discord.js");
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "harmony-admin-room-test-"));
 process.env.HARMONY_DB_PATH = path.join(tempDir, "admin-room.sqlite");
@@ -77,6 +77,7 @@ function createGuild(guildId = "admin-room-guild") {
           id: String(++nextMessage),
           author: { id: guild.members.me.id },
           createdTimestamp: Date.now(),
+          get content() { return message.payload.content || ""; },
           get embeds() { return (message.payload.embeds || []).map((embed) => embed.data); },
           delete: async () => { message.deleted = true; },
           channelId: id,
@@ -138,10 +139,12 @@ test("Admin Room install, persistence, refresh, move, and off lifecycle", async 
   assert.equal(saved.channel_id, first.id);
   assert.equal(saved.enabled, 1);
   assert.equal(first.sent.length, 1);
-  assert.match(first.sent[0].payload.embeds[0].data.title, /CONTROL CENTER/);
+  assert.match(first.sent[0].content, /\*\*HARMONY \| CONTROL CENTER\*\*/);
+  assert.deepEqual(first.sent[0].embeds, []);
+  const initialEdits = first.sent[0].editCalls.length;
 
   await room.execute(setupInteraction({ guild, action: "refresh" }));
-  assert.equal(first.sent[0].editCalls.length, 1);
+  assert.equal(first.sent[0].editCalls.length, initialEdits + 1);
   assert.equal(roomStore.getEnabledPanels().filter((panel) => panel.guild_id === guild.id).length, 1);
   assert.equal(first.sent.length, 1, "refresh edits the persisted panel instead of posting a duplicate");
   const refreshedControls = first.sent[0].payload.components.flatMap((row) => row.components).map((item) => item.data.custom_id);
@@ -193,11 +196,11 @@ test("unauthorized Admin Room component interactions are rejected server-side", 
 test("the persistent panel exposes direct non-schedule admin controls only", async () => {
   const { guild } = createGuild("direct-controls-guild");
   const payload = await room.buildHomePayload(guild, client());
-  const embed = payload.embeds[0].data;
+  assert.deepEqual(payload.embeds, []);
   const controls = payload.components.flatMap((row) => row.components);
   const ids = controls.map((item) => item.data.custom_id);
 
-  assert.match(embed.title, /HARMONY \| CONTROL CENTER/);
+  assert.equal(payload.content, "**HARMONY | CONTROL CENTER**\nCommunity management and system tools");
   assert.doesNotMatch(JSON.stringify(payload), /Calendar & Events|Open Stray Kids Schedule Manager|Open Youtiful Stays Schedule Manager|Choose an Admin Room section/);
   assert.equal(payload.components.length, 2);
   assert.deepEqual(payload.components.map((row) => row.components.length), [5, 4]);
@@ -1457,18 +1460,17 @@ function liveRoomFixture(id, { publicStats = true } = {}) {
 const countsService = require("../src/services/memberCountService");
 const counterTitle = "YOUTIFUL STAY | LIVE MEMBERS";
 const liveCounters = (channel) => channel.sent.filter((message) =>
-  !message.deleted && message.embeds[0]?.title === counterTitle);
-const counterText = (message) => [message.embeds[0].description,
-  ...(message.embeds[0].fields || []).flatMap(field => [field.name, field.value]),
-].join("\n");
+  !message.deleted && (message.content.startsWith(`**${counterTitle}**`) || message.embeds[0]?.title === counterTitle));
+const counterText = (message) => message.content;
 
 test("live display is before the panel and reuses its persisted message across refresh and restart", async () => {
   const { guild, first, setMember } = liveRoomFixture("live-count-reuse");
   setMember("first", { stay: true });
   await room.execute(setupInteraction({ guild, channel: first }));
   const [counter, controls] = first.sent;
-  assert.equal(counter.embeds[0].title, counterTitle);
-  assert.match(controls.embeds[0].title, /CONTROL CENTER/);
+  assert.ok(counter.content.startsWith(`**${counterTitle}**`));
+  assert.match(controls.content, /CONTROL CENTER/);
+  assert.deepEqual(controls.embeds, []);
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, counter.id);
   assert.equal(roomStore.getDelivery(guild.id, "counter").channel_id, first.id);
   closeDb();
@@ -1478,16 +1480,15 @@ test("live display is before the panel and reuses its persisted message across r
 });
 
 function assertLiveCounts(counter, total, stay, admins, moderators, noRole, bots = 0) {
-  const embed = counter.embeds[0];
-  assert.equal(embed.fields?.length || 0, 0);
-  const lines = embed.description.split("\n");
-  assert.equal(lines[0], `**${total}** Total Members`);
-  assert.equal(lines[1], `**${stay} STAY** · **${noRole} No Role**`);
-  assert.equal(lines[2], `${admins} Admins · ${moderators} Moderators · ${bots} Bots`);
-  assert.match(lines[3], /^This Week: /);
+  assert.deepEqual(counter.embeds, []);
+  const lines = counter.content.split("\n");
+  assert.equal(lines[0], "**YOUTIFUL STAY | LIVE MEMBERS**");
+  assert.equal(lines[1], `**${total}** Total Members`);
+  assert.equal(lines[2], `**${stay} STAY** · **${noRole} No Role**`);
+  assert.equal(lines[3], `${admins} Admins · ${moderators} Moderators · ${bots} Bots`);
+  assert.match(lines[4], /^This Week: /);
   assert.ok(lines.every(line => line.trim().length > 0), "no empty spacer lines");
-  assert.doesNotMatch(embed.description, /\u200b/);
-  assert.equal(embed.footer, undefined);
+  assert.doesNotMatch(counter.content, /\u200b|Harmony counter ·/);
   if ([stay, admins, moderators, noRole, bots].every(Number.isInteger)) {
     assert.equal(stay + admins + moderators + noRole + bots, total);
   }
@@ -1751,7 +1752,7 @@ test("restart recovers a pending counter send even beyond the first page of Disc
   const send = first.send;
   first.send = async (payload) => {
     const delivered = await send(payload);
-    if (delivered.embeds[0]?.title === counterTitle) throw new Error("Discord accepted send before SQLite recorded the ID");
+    if (delivered.content.startsWith(`**${counterTitle}**`)) throw new Error("Discord accepted send before SQLite recorded the ID");
     return delivered;
   };
   await room.execute(setupInteraction({ guild, channel: first }));
@@ -1760,7 +1761,7 @@ test("restart recovers a pending counter send even beyond the first page of Disc
   assert.equal(pending.message_id, null);
   assert.equal(delivered.payload.enforceNonce, true);
   assert.equal(delivered.payload.nonce, pending.token);
-  assert.equal(delivered.embeds[0].footer.text, `Harmony counter · ${pending.token}`);
+  assert.ok(delivered.content.endsWith(`\n-# Harmony counter · ${pending.token}`));
   first.send = send;
   for (let index = 0; index < 103; index++) await send({ content: "More room messages" });
 
@@ -1768,7 +1769,8 @@ test("restart recovers a pending counter send even beyond the first page of Disc
   await room.refreshConfiguredAdminRooms(client(guild));
   assert.deepEqual(liveCounters(first), [delivered]);
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, delivered.id);
-  assert.equal(delivered.embeds[0].footer, undefined);
+  assert.doesNotMatch(delivered.content, /Harmony counter ·/);
+  assert.deepEqual(delivered.embeds, []);
 });
 
 test("missing permissions do not trigger a replacement and public counters still refresh", async () => {
@@ -1847,13 +1849,10 @@ test("the owner's example partitions 66 synthetic accounts into 51 regular STAY 
   await room.execute(setupInteraction({ guild, channel: first }));
   const counter = liveCounters(first)[0];
   assertLiveCounts(counter, 66, 51, 3, 2, 5, 5);
-  const embed = counter.embeds[0];
-  assert.equal(embed.title, "YOUTIFUL STAY | LIVE MEMBERS");
-  assert.equal(embed.fields, undefined);
-  assert.equal(embed.description, "**66** Total Members\n**51 STAY** · **5 No Role**\n3 Admins · 2 Moderators · 5 Bots\nThis Week: 0 Joined · 0 Left · 0 Net");
+  assert.equal(counter.content, "**YOUTIFUL STAY | LIVE MEMBERS**\n**66** Total Members\n**51 STAY** · **5 No Role**\n3 Admins · 2 Moderators · 5 Bots\nThis Week: 0 Joined · 0 Left · 0 Net");
+  assert.deepEqual(counter.embeds, []);
   assert.deepEqual(counter.payload.components, []);
   assert.equal(counter.payload.files, undefined);
-  assert.equal(embed.image, undefined);
 });
 
 test("compact counter refresh removes legacy fields and the confirmed send marker in place", async () => {
@@ -1862,21 +1861,23 @@ test("compact counter refresh removes legacy fields and the confirmed send marke
   await room.execute(setupInteraction({ guild, channel: first }));
   const [counter, panel] = first.sent;
   const delivery = roomStore.getDelivery(guild.id, "counter");
-  counter.payload.embeds[0]
+  counter.payload.content = "";
+  counter.payload.embeds = [new EmbedBuilder()
     .setTitle("👥 YOUTIFUL STAY — LIVE MEMBER COUNT")
     .setDescription("**1** Total Members")
     .setFields({ name: "1 STAY", value: "\u200b", inline: true })
-    .setFooter({ text: `Harmony counter · ${delivery.token}` });
+    .setFooter({ text: `Harmony counter · ${delivery.token}` })];
   await countsService.refreshMemberCounts(guild);
   assertLiveCounts(counter, 1, 1, 0, 0, 0);
-  assert.equal(counter.embeds[0].title, "YOUTIFUL STAY | LIVE MEMBERS");
-  assert.equal(counter.embeds[0].footer, undefined);
+  assert.ok(counter.content.startsWith(`**${counterTitle}**`));
+  assert.doesNotMatch(counter.content, /Harmony counter ·/);
+  assert.deepEqual(counter.embeds, []);
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, delivery.message_id);
   assert.deepEqual(first.sent, [counter, panel]);
   const edits = counter.editCalls.length;
   await countsService.refreshMemberCounts(guild);
   assert.equal(counter.editCalls.length, edits, "unchanged fields must not cause repeated edits");
-  assert.equal((await room.buildHomePayload()).embeds[0].data.fields, undefined);
+  assert.deepEqual((await room.buildHomePayload()).embeds, []);
 });
 
 test("a counter send with an unrecorded message ID keeps its recovery marker until persistence succeeds", async () => {
@@ -1891,21 +1892,22 @@ test("a counter send with an unrecorded message ID keeps its recovery marker unt
   const counter = liveCounters(first)[0];
   const pending = roomStore.getDelivery(guild.id, "counter");
   assert.equal(pending.message_id, null);
-  assert.equal(counter.embeds[0].footer.text, `Harmony counter · ${pending.token}`);
+  assert.ok(counter.content.endsWith(`\n-# Harmony counter · ${pending.token}`));
   await room.refreshConfiguredAdminRooms(client(guild));
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, counter.id);
-  assert.equal(counter.embeds[0].footer, undefined);
+  assert.doesNotMatch(counter.content, /Harmony counter ·/);
+  assert.deepEqual(counter.embeds, []);
   assert.deepEqual(liveCounters(first), [counter]);
 });
 
-test("a failed footer cleanup retries against the saved message ID without duplicating the counter", async () => {
+test("a failed marker cleanup retries against the saved message ID without duplicating the counter", async () => {
   const { guild, first } = liveRoomFixture("spacing-cleanup-failed");
   const send = first.send;
   first.send = async payload => {
     // Simulate Discord's independent serialized message, rather than keeping a
     // reference to the request's mutable EmbedBuilder in the in-memory fake.
     const message = await send({ ...payload, embeds: payload.embeds?.map(embed => ({ data: structuredClone(embed.toJSON()) })) });
-    if (message.embeds[0]?.title === counterTitle) {
+    if (message.content.startsWith(`**${counterTitle}**`)) {
       const edit = message.edit;
       message.edit = async () => { message.edit = edit; throw new Error("simulated Discord edit failure"); };
     }
@@ -1914,8 +1916,90 @@ test("a failed footer cleanup retries against the saved message ID without dupli
   await room.execute(setupInteraction({ guild, channel: first }));
   const counter = liveCounters(first)[0];
   assert.equal(roomStore.getDelivery(guild.id, "counter").message_id, counter.id);
-  assert.ok(counter.embeds[0].footer.text.startsWith("Harmony counter · "));
+  assert.match(counter.content, /\n-# Harmony counter · /);
   await room.refreshConfiguredAdminRooms(client(guild));
-  assert.equal(counter.embeds[0].footer, undefined);
+  assert.doesNotMatch(counter.content, /Harmony counter ·/);
+  assert.deepEqual(counter.embeds, []);
   assert.deepEqual(liveCounters(first), [counter]);
+});
+
+for (const kind of ["counter", "panel"]) test(`restart recovers a pending legacy ${kind} embed and converts that same message to plain text`, async () => {
+  const { guild, first } = liveRoomFixture(`plain-legacy-${kind}`);
+  await room.execute(setupInteraction({ guild, channel: first }));
+  const [counter, panel] = first.sent;
+  const target = kind === "counter" ? counter : panel;
+  const delivery = roomStore.getDelivery(guild.id, kind);
+  target.payload = {
+    ...target.payload, content: "",
+    embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle(kind === "counter" ? counterTitle : "HARMONY | CONTROL CENTER")
+      .setDescription("Old boxed message").setFooter({ text: `Harmony ${kind} · ${delivery.token}` })],
+  };
+  getDb().prepare("UPDATE admin_room_message_deliveries SET message_id=NULL WHERE guild_id=? AND kind=?").run(guild.id, kind);
+  if (kind === "panel") roomStore.savePanel({ guildId:guild.id, channelId:first.id, messageId:"0" });
+  closeDb();
+  await room.refreshConfiguredAdminRooms(client(guild));
+  assert.equal(roomStore.getDelivery(guild.id, kind).message_id, target.id);
+  assert.deepEqual(target.embeds, []);
+  assert.ok(target.content.startsWith(kind === "counter" ? `**${counterTitle}**` : "**HARMONY | CONTROL CENTER**"));
+  assert.doesNotMatch(target.content, /Harmony (counter|panel) ·/);
+  assert.deepEqual(first.sent, [counter, panel]);
+});
+
+for (const kind of ["counter", "panel"]) test(`lost plain ${kind} send response is recovered after restart without a duplicate`, async () => {
+  const { guild, first } = liveRoomFixture(`plain-lost-${kind}`);
+  const heading = kind === "counter" ? `**${counterTitle}**` : "**HARMONY | CONTROL CENTER**";
+  const send = first.send;
+  first.send = async payload => {
+    const message = await send(payload);
+    if (message.content.startsWith(heading)) throw Error("Discord accepted the plain message before returning its ID");
+    return message;
+  };
+  await room.execute(setupInteraction({ guild, channel:first }));
+  const target = first.sent.find(message => message.content.startsWith(heading));
+  const pending = roomStore.getDelivery(guild.id, kind);
+  assert.equal(pending.message_id, null);
+  assert.deepEqual(target.embeds, []);
+  assert.ok(target.content.endsWith(`\n-# Harmony ${kind} · ${pending.token}`));
+  first.send = send;
+  for (let n = 0; n < 103; n++) await send({ content:"Additional room history" });
+  closeDb();
+  await room.refreshConfiguredAdminRooms(client(guild));
+  assert.equal(roomStore.getDelivery(guild.id, kind).message_id, target.id);
+  assert.doesNotMatch(target.content, /Harmony (counter|panel) ·/);
+  assert.equal(first.sent.filter(message=>message.content.startsWith(heading)).length, 1);
+});
+
+test("a pending plain marker only recovers the matching bot-authored message", async () => {
+  const { guild, first } = liveRoomFixture("plain-marker-author");
+  const delivery = roomStore.beginDelivery(guild.id, "counter", first.id, null);
+  const spoof = await first.send({ content:`**${counterTitle}**\n-# Harmony counter · ${delivery.token}`, embeds:[] });
+  spoof.author = { id:"ordinary-member" };
+  roomStore.savePanel({ guildId:guild.id, channelId:first.id, messageId:"0" });
+  await room.refreshConfiguredAdminRooms(client(guild));
+  assert.notEqual(roomStore.getDelivery(guild.id, "counter").message_id, spoof.id);
+  assert.match(spoof.content, /Harmony counter ·/);
+  assert.equal(liveCounters(first).filter(message=>message.author.id===guild.members.me.id).length, 1);
+});
+
+test("plain Control Center retains every button, denies non-admin actions, and leaves calendar managers unchanged", async () => {
+  const { guild } = createGuild("plain-control-buttons");
+  const payload = await room.buildHomePayload();
+  assert.deepEqual(payload.embeds, []);
+  assert.ok(payload.content.length < 2000);
+  assert.deepEqual(payload.components.map(row=>row.components.length), [5,4]);
+  const buttons = payload.components.flatMap(row=>row.components).map(button=>button.toJSON());
+  assert.deepEqual(buttons.map(button=>button.label), ["Harmony Guard","Moderation History","Welcome Pass","Greetings","Member Counts","Collections","Status / Health","Media & Errors","Concert Countdowns"]);
+  for (const button of buttons) {
+    let response;
+    await room.handleAdminRoomInteraction({ customId:button.custom_id, guild, guildId:guild.id, user:{id:"moderator"}, memberPermissions:permissionSet(false), reply:async value=>{response=value;} });
+    assert.match(response.content,/authorized server admins/);
+    assert.equal(response.flags,64);
+  }
+  const scheduler = require("../src/services/eventSchedulerService");
+  for (const type of ["stray_kids", "community"]) {
+    const calendar = scheduler.managerPanelPayload(type, guild.id);
+    assert.deepEqual(calendar.embeds, []);
+    assert.match(calendar.content,/SCHEDULE MANAGER/);
+    assert.ok(calendar.components.length);
+  }
 });

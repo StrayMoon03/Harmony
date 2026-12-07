@@ -34,6 +34,21 @@ function deliveryMarker(delivery) {
   return `Harmony ${delivery.kind} · ${delivery.token}`;
 }
 
+function plainDeliveryMarker(delivery) {
+  return `\n-# ${deliveryMarker(delivery)}`;
+}
+
+async function clearConfirmedMarker(message, payload, delivery) {
+  // Persisted IDs are authoritative. Keep the marker until finishDelivery has
+  // succeeded, including when recovering a send from before this format change.
+  if (typeof payload.content === "string" && !payload.embeds?.length &&
+      (message.content?.endsWith(plainDeliveryMarker(delivery)) ||
+       message.embeds[0]?.footer?.text === deliveryMarker(delivery))) {
+    return message.edit(payload);
+  }
+  return message;
+}
+
 async function findDelivery(guild, channel, delivery) {
   if (!canReadHistory(guild, channel)) {
     throw new Error("Harmony needs Read Message History to recover its Admin Room messages.");
@@ -49,7 +64,8 @@ async function findDelivery(guild, channel, delivery) {
     const ordered = [...batch.values()].sort((left, right) =>
       BigInt(left.id) > BigInt(right.id) ? -1 : 1);
     const match = ordered.find((message) => message.author?.id === guild.members.me.id &&
-      message.embeds[0]?.footer?.text === marker);
+      (message.embeds[0]?.footer?.text === marker ||
+       message.content?.endsWith(plainDeliveryMarker(delivery))));
     if (match) return match;
     const oldest = ordered.at(-1);
     if (ordered.length < 100 ||
@@ -67,7 +83,7 @@ async function ensureRoomMessage(guild, channel, kind, payload, shouldReuse = ()
     const existing = await findDelivery(guild, channel, delivery);
     if (existing && shouldReuse(existing)) {
       if (delivery.message_id !== existing.id) store.finishDelivery(delivery, existing.id);
-      return existing;
+      return clearConfirmedMarker(existing, payload, delivery);
     }
     if (delivery.message_id || existing) {
       store.clearDelivery(delivery);
@@ -83,10 +99,12 @@ async function ensureRoomMessage(guild, channel, kind, payload, shouldReuse = ()
     const anchor = latest.values().next().value?.id ?? null;
     delivery = store.beginDelivery(guild.id, kind, channel.id, anchor);
   }
-  payload.embeds[0].setFooter({ text: deliveryMarker(delivery) });
-  const posted = await channel.send({ ...payload, nonce: delivery.token, enforceNonce: true });
+  const plain = typeof payload.content === "string" && !payload.embeds?.length;
+  if (!plain) payload.embeds[0].setFooter({ text: deliveryMarker(delivery) });
+  const outgoing = plain ? { ...payload, content: payload.content + plainDeliveryMarker(delivery) } : payload;
+  const posted = await channel.send({ ...outgoing, nonce: delivery.token, enforceNonce: true });
   store.finishDelivery(delivery, posted.id);
-  return posted;
+  return clearConfirmedMarker(posted, payload, delivery);
 }
 
 async function retireRoomMessage(guild, kind) {

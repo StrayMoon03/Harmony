@@ -77,11 +77,10 @@ function buildHomeComponents() {
 }
 
 async function buildHomePayload() {
-  const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle("HARMONY | CONTROL CENTER")
-    .setDescription("Community management and system tools");
-  return { embeds: [embed], components: buildHomeComponents(), allowedMentions: { parse: [] } };
+  return {
+    content: "**HARMONY | CONTROL CENTER**\nCommunity management and system tools",
+    embeds: [], components: buildHomeComponents(), allowedMentions: { parse: [] },
+  };
 }
 
 function pagePayload(title, description, components = []) {
@@ -1121,25 +1120,16 @@ async function syncLiveCounter(guild, channel, snapshot) {
   const roles = counts.privateCounts;
   const week = memberCountStore.getWeeklyMemberCountActivity(guild.id);
   const signed = (value) => value > 0 ? `+${value}` : String(value);
-  const payload = pagePayload("YOUTIFUL STAY | LIVE MEMBERS", [
+  const payload = { content: [
+    "**YOUTIFUL STAY | LIVE MEMBERS**",
     `**${roles.total}** Total Members`,
     `**${roles.stay ?? "—"} STAY** · **${roles.noRole ?? "—"} No Role**`,
     `${roles.admins ?? "—"} Admins · ${roles.moderators ?? "—"} Moderators · ${roles.bots} Bots`,
     `This Week: ${signed(week.joined)} Joined · ${week.left} Left · ${signed(week.net)} Net`,
     ...(roles.noRole === null ? ["Select distinct STAY, Admin, and Moderator roles in Member Counts."] : []),
-  ].join("\n"));
+  ].join("\n"), embeds: [], components: [], allowedMentions: { parse: [] } };
   const counter = await ensureRoomMessage(guild, channel, "counter", payload);
-  const current = counter.embeds[0];
-  const hadFooter = Boolean(current?.footer);
-  // ensureRoomMessage has persisted the message ID before returning. Its send
-  // marker is still needed for pending/lost sends, but confirmed counters can
-  // now be recovered by ID without displaying that technical footer.
-  payload.embeds[0].setFooter(null);
-  const next = payload.embeds[0].toJSON();
-  if (current?.title !== next.title || current?.description !== next.description ||
-      current?.fields?.length || hadFooter) {
-    await counter.edit(payload);
-  }
+  if (counter.content !== payload.content || counter.embeds.length) await counter.edit(payload);
   return counter;
 }
 
