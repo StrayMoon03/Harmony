@@ -1,7 +1,7 @@
-const { requestIdentity, evidenceFrom, fallbackMethods } = require('./socialPostRetrieval');
+const { identity, requestIdentity, evidenceFrom, fallbackMethods } = require('./socialPostRetrieval');
 const { createTranslator, CJK, hash } = require('./socialPostTranslation');
 const { createCache } = require('../stores/socialPostInformationCache');
-const { present, fit } = require('./socialPostPresentation');
+const { DIVIDER, username, creatorLine, captionSection, mergeDisplayMetadata } = require('./socialPostAttribution');
 
 async function bounded(work, ms, parent) {
   const controller = new AbortController();
@@ -92,11 +92,20 @@ async function enrichCard(card,source,enrich=service.enrich) {
     const result=await enrich(source);if(!result)return;
     const note=source.footerNote;
     const suffix=note&&card.footer.endsWith(note)?note:'';
-    const base=suffix?card.footer.slice(0,-suffix.length).trimEnd():card.footer;
+    let base=suffix?card.footer.slice(0,-suffix.length).trimEnd():card.footer;
+    const display=mergeDisplayMetadata(result.evidence.display,source.displayMetadata);
+    const handle=username(source.platform.toLowerCase(),display.username);
+    if(handle){
+      const lines=base.split('\n');
+      if(/^\*\*.*\*\*$/.test(lines[0]))lines.shift();
+      base=[creatorLine(null,handle,source.platform.toLowerCase()),...lines].filter(Boolean).join('\n');
+    }
     // Reserve space for the existing attribution and media note, including streaming copy.
     const room=Math.min(2800,3900-card.footer.length-2);
     if(room<100)return;
-    card.footer=[base,present(result.evidence,result.english,room),suffix].filter(Boolean).join('\n');
+    const caption=captionSection(result.evidence,result.english,room,{platform:source.platform.toLowerCase(),originalUrl:source.url,
+      postId:result.evidence.postId,identify:identity,redundantUrls:display.redundantUrls});
+    card.footer=[base,caption,suffix].filter(Boolean).join('\n\n');
   }catch{} // Even formatting/cache/provider defects must leave the share intact.
 }
 async function enrichTextCard(payload,source,enrich=service.enrich) {
@@ -106,10 +115,15 @@ async function enrichTextCard(payload,source,enrich=service.enrich) {
     const result=await enrich(source);if(!result)return;
     const embed=payload.embeds[0];
     const data=embed.data;
-    const used=(data.description||'').length+(data.author?.name||'').length+
-      (data.fields||[]).reduce((n,f)=>n+f.name.length+f.value.length,0);
-    const limit=Math.min(1024,5900-used-30);if(limit<100)return;
-    embed.addFields({name:'Original post · English',value:fit(present(result.evidence,result.english,limit),limit)});
+    const display=mergeDisplayMetadata(result.evidence.display,source.displayMetadata);
+    const handle=username(source.platform.toLowerCase(),display.username);
+    if(handle)embed.setAuthor({name:'@'+handle,...(data.author?.icon_url?{iconURL:data.author.icon_url}:{}),...(data.author?.url?{url:data.author.url}:{})});
+    const divider=(data.description||'').indexOf(DIVIDER);
+    const base=divider>=0?data.description.slice(0,divider).trimEnd():data.description||'';
+    const limit=4096-base.length-2;if(limit<100)return;
+    const caption=captionSection(result.evidence,result.english,limit,{platform:source.platform.toLowerCase(),originalUrl:source.url,
+      postId:result.evidence.postId,identify:identity,redundantUrls:display.redundantUrls});
+    embed.setDescription([base,caption].filter(Boolean).join('\n\n')||'\u200b');
   }catch{}
 }
 module.exports={createService,bounded,enrichCard,enrichTextCard};

@@ -26,7 +26,7 @@ test("all successful media cards keep only platform identification above media",
     });
     assert.equal(card.header, `<:${emojiName}:123456789012345678> ${platform}`);
     assert.doesNotMatch(card.header, /Video|Reel|Photo|Post|straykids/);
-    assert.equal(card.footer, "@straykids • Sep 20, 2026\nShared by <@123456789012345678>");
+    assert.equal(card.footer, "**@straykids**\nSep 20, 2026 · Shared by <@123456789012345678>");
     assert.equal(card.buttonLabel, `View on ${platform}`);
     assert.equal(card.buttonUrl, originalUrl);
     delete process.env[env];
@@ -46,7 +46,7 @@ test("original creator remains visible without inventing a date", () => {
     creator: "@originalcreator",
     sharedById: "123",
   });
-  assert.equal(card.footer, "@originalcreator\nShared by <@123>");
+  assert.equal(card.footer, "**@originalcreator**\nShared by <@123>");
   assert.doesNotMatch(card.footer, /Date unavailable/);
 });
 
@@ -57,7 +57,7 @@ test("missing original creator degrades gracefully", () => {
     originalDate: new Date("2026-09-23T12:00:00Z"),
     sharedById: "123",
   });
-  assert.equal(card.footer, "Shared by <@123>");
+  assert.equal(card.footer, "Sep 23, 2026 · Shared by <@123>");
   assert.doesNotMatch(card.footer, /Unknown creator/);
 });
 
@@ -72,7 +72,7 @@ test("member appears once above media with original creator and date beneath it"
     memberComment: "OMG HIS HAIR 😂",
   });
   assert.equal(card.header, "TikTok\n**<@123456789012345678>:** OMG HIS HAIR 😂");
-  assert.equal(card.footer, "@originalcreator • Sep 23, 2026");
+  assert.equal(card.footer, "**@originalcreator**\nSep 23, 2026");
   assert.equal(((card.header+card.footer).match(/<@123456789012345678>/g) || []).length, 1);
   assert.doesNotMatch(card.footer, /MEMBER COMMENT|said:/);
   assert.equal(card.buttonLabel, "View on TikTok");
@@ -105,7 +105,7 @@ test("no member comment produces no comment section", () => {
     creator: "creator",
     sharedById: "123",
   });
-  assert.equal(card.footer, "@creator\nShared by <@123>");
+  assert.equal(card.footer, "**@creator**\nShared by <@123>");
   assert.doesNotMatch(card.footer, /said:|MEMBER COMMENT|^>/m);
 });
 
@@ -129,6 +129,6 @@ test("Threads video thumbnail fallback adds a footer preview note without changi
   assert.doesNotMatch(card.header, /preview|thumbnail|Video|Photo/i);
   assert.equal(
     card.footer,
-    "@agnieszka.jordan • Nov 15, 2025\nShared by <@123>\nThis is a preview image from the original Threads video."
+    "**@agnieszka.jordan**\nNov 15, 2025 · Shared by <@123>\nThis is a preview image from the original Threads video."
   );
 });

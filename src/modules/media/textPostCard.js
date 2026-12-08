@@ -1,5 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
 const { buttonUrlForPlatform, socialPostHeading, hasMemberComment } = require("./formatter");
+const { username, secondaryLine, captionSection } = require('../../services/socialPostAttribution');
+const { identity } = require('../../services/socialPostRetrieval');
 
 // Discord embed limits.
 const DESCRIPTION_LIMIT = 4096;
@@ -60,18 +62,24 @@ function buildTextPostMessage({
   originalDate,
   sharedById,
   memberComment,
+  displayMetadata,
 }) {
   const key = String(platform || "").toLowerCase();
-  const safeHandle = String(handle || "").trim().replace(/^@+/, "");
+  const safeHandle = username(key,displayMetadata?.username) || username(key,handle);
   const name = String(displayName || "").trim();
-  const authorName = name && safeHandle && name.toLowerCase() !== safeHandle.toLowerCase()
-    ? `${name} (@${safeHandle})`
-    : safeHandle ? `@${safeHandle}` : name;
+  const authorName = safeHandle ? `@${safeHandle}` : name;
   const postUrl = safeHttpsUrl(originalUrl);
 
+  const date = validDate(originalDate);
+  const sharedBy = sharedById ? `<@${sharedById}>` : "Unknown member";
+  const secondary=secondaryLine(date?.toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}),
+    hasMemberComment(memberComment)?null:sharedBy);
+  const caption=captionSection({excerpt:false,kind:'caption'},String(text||'').trim(),DESCRIPTION_LIMIT-secondary.length-2,{
+    platform:key,originalUrl:postUrl,postId:identity(key,postUrl)?.id,identify:identity,redundantUrls:displayMetadata?.redundantUrls,
+  },true);
   const embed = new EmbedBuilder()
     .setColor(PLATFORM_COLORS[key] ?? 0x5865f2)
-    .setDescription(truncate(String(text || "").trim(), DESCRIPTION_LIMIT) || "\u200b");
+    .setDescription([secondary,caption].filter(Boolean).join('\n\n') || "\u200b");
   if (authorName) {
     embed.setAuthor({
       name: truncate(authorName, AUTHOR_NAME_LIMIT),
@@ -79,15 +87,6 @@ function buildTextPostMessage({
       ...(postUrl ? { url: postUrl } : {}),
     });
   }
-  const date = validDate(originalDate);
-  if (date) embed.setTimestamp(date);
-
-  const sharedBy = sharedById ? `<@${sharedById}>` : "Unknown member";
-  if (!hasMemberComment(memberComment)) {
-    embed.addFields({ name: "\u200b", value: `Shared by ${sharedBy}` });
-  }
-  // Future original-post details follow source/optional Shared by; no empty summary field.
-
   const buttonUrl = buttonUrlForPlatform(platform, postUrl);
   return {
     content: socialPostHeading({ platform, sharedById, memberComment }),

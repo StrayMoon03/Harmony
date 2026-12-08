@@ -13,7 +13,7 @@ const urls={instagram:'https://www.instagram.com/p/ABC/',facebook:'https://www.f
   tiktok:'https://www.tiktok.com/@official/photo/123',x:'https://x.com/official/status/123',
   youtube:'https://www.youtube.com/watch?v=abcdefghijk',threads:'https://www.threads.com/@official/post/ABC'};
 
-async function harness(t,platform,{failure=false,streaming=false}={}) {
+async function harness(t,platform,{failure=false,streaming=false,cleanup=false}={}) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'social-handler-'));
   const file=path.join(root,'original.jpg');await fs.writeFile(file,'ORIGINAL PHOTO BYTES');
   const cache=createCache({filename:':memory:'});t.after(async()=>{cache.close();await fs.rm(root,{recursive:true,force:true});});
@@ -22,13 +22,16 @@ async function harness(t,platform,{failure=false,streaming=false}={}) {
     translations++;assert.ok(reserve(text.length));assert.ok(!text.includes('개인 의견'));
     if(failure)throw Error('translator_unavailable');return text.replace('공연','Concert');
   }}});
-  const output=[],source=urls[platform];
-  const result={files:[{path:file,isImage:true,isVideo:false,mime:'image/jpeg'}],rawDir:root,creator:'official'};
+  const output=[],source=cleanup?urls[platform].replace('official','actualuser'):urls[platform];
+  const result={files:[{path:file,isImage:true,isVideo:false,mime:'image/jpeg'}],rawDir:root,creator:cleanup?'🌟 Decorative name 🖤':'official'};
   if(streaming)Object.assign(result,{linkOnly:true,durationSeconds:2520});
   const download=async()=>{downloads++;return result;};
   const originalLifecycle=localRequire('../modules/media/messageLifecycle');
   const stubs={
-    '../services/ytDlp':{getMediaInfo:async()=>({_raw:{webpage_url:source,description:'공연 2027-06-18 19:00 KST.',timestamp:1796724000},timestamp:1796724000})},
+    '../services/ytDlp':{getMediaInfo:async()=>({_raw:{webpage_url:source,
+      description:cleanup?'공연 2027-06-18 19:00 KST. 🥵🥵 https://t.co/media https://t.co/tickets\n\n#StrayKids #스테이':'공연 2027-06-18 19:00 KST.',
+      ...(cleanup?{uploader_id:'actualuser',entities:{media:[{url:'https://t.co/media'}],urls:[{url:'https://t.co/tickets',expanded_url:'https://tickets.example/register'}]}}:{}),
+      timestamp:1796724000},timestamp:1796724000})},
     '../services/socialPostInformation':{
       enrichCard:async(card,input)=>{assert.ok(retrieved,'optional enrichment must run after media retrieval cutoff clears');enrichments++;await enrichCard(card,input,service.enrich);},
       enrichTextCard:async(payload,input)=>enrichTextCard(payload,input,service.enrich),
@@ -74,7 +77,7 @@ for(const platform of Object.keys(urls))for(const comment of [null,'내 개인 �
   assert.equal(payload.content,base.header);
   assert.equal(payload.components[0].components[0].data.url,h.source);
   assert.equal(payload.embeds[0].data.description.includes('Shared by'),!comment);
-  assert.equal(payload.embeds[0].data.description.includes('Original post:'),!failure);
+  assert.equal(payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'),!failure);
   if(failure)assert.equal(payload.embeds[0].data.description,base.footer);
   else assert.ok(payload.embeds[0].data.description.includes('Eastern: 2027-06-18 06:00 EDT'));
   assert.deepEqual(payload.allowedMentions,{parse:[]});
@@ -89,7 +92,23 @@ test('long YouTube external player keeps exactly three existing messages and add
   assert.equal(h.output.length,3);
   assert.equal(h.output[1].payload.content,h.source);
   assert.equal(h.output[1].payload.embeds,undefined,'native video unfurl must remain untouched');
-  assert.ok(h.output[2].payload.embeds[0].data.description.includes('42-minute'));
-  assert.ok(h.output[2].payload.embeds[0].data.description.includes('Original post:'));
+  assert.doesNotMatch(h.output[2].payload.embeds[0].data.description,/plays through YouTube|remain full length/);
+  assert.ok(h.output[2].payload.embeds[0].data.description.endsWith('Having trouble playing the video here? Try watching it on YouTube.'));
+  assert.ok(h.output[2].payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'));
   assert.equal(h.output[2].payload.components[0].components[0].data.url,h.source);
+});
+for(const platform of Object.keys(urls))test(`${platform}: actual handler uses verified handle and cleans only proven attachment link`,async t=>{
+  const h=await harness(t,platform,{cleanup:true});
+  h.message.content=`My comment ❤️ ${h.source}`;
+  await h.handler.handleMediaMessage(h.message);
+  assert.equal(h.output.length,1);assert.deepEqual(h.output[0].bytes,['ORIGINAL PHOTO BYTES']);
+  const payload=h.output[0].payload,description=payload.embeds[0].data.description;
+  assert.ok(description.startsWith('**@actualuser**\nDec 8, 2026'));
+  assert.ok(!description.includes('Decorative'));assert.ok(!description.includes('Shared by'));
+  assert.ok(description.includes('🥵🥵'));assert.ok(!description.includes('https://t.co/media'));
+  assert.doesNotMatch(description,/#StrayKids|#스테이/);
+  assert.ok(description.includes('https://t.co/tickets'));assert.ok(description.includes('Eastern: 2027-06-18 06:00 EDT'));
+  assert.ok(payload.content.endsWith('**<@456>:** My comment ❤️'));
+  assert.equal(payload.components[0].components[0].data.url,h.source);
+  assert.deepEqual(payload.allowedMentions,{parse:[]});
 });

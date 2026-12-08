@@ -39,7 +39,7 @@ test("text-only posts are shared as a card and recorded as a successful share", 
 
   assert.equal(retrieved, true);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].embeds[0].data.description, "Only words here");
+  assert.ok(sent[0].embeds[0].data.description.endsWith("Only words here"));
   assert.equal(sent[0].embeds[0].data.footer, undefined);
   assert.equal(deleted, true);
   assert.equal(inserted[0].messageId, "card-1");
@@ -63,7 +63,20 @@ for(const fail of [false,true]) test(`long text-card comments ${fail ? 'roll bac
     assert.equal(sent.map(o=>o.payload.content).join(''),`X\n**<@123456789012345678>:** ${comment}`);
     assert.ok(sent.every(o=>o.payload.content.length<=2000));
     assert.ok(sent.slice(0,-1).every(o=>!o.payload.embeds));
-    assert.equal(sent.at(-1).payload.embeds[0].data.description,'Original source words');
+    assert.ok(sent.at(-1).payload.embeds[0].data.description.endsWith('Original source words'));
     assert.equal(rows.length,1); assert.equal(rows[0].messageId,sent.at(-1).id);
   }
+});
+
+test('English X text-only posts use verified fallback display metadata without new enrichment or duplicate sharer attribution',async t=>{
+  const insert=shareStore.insert;shareStore.insert=()=>{};t.after(()=>{shareStore.insert=insert;});
+  const sent=[],url='https://x.com/actualuser/status/123';
+  const message={id:'source',content:`My comment ❤️ ${url}`,author:{id:'456',username:'Member'},guild:{id:'guild'},
+    channel:{id:'channel',send:async payload=>{sent.push(payload);return {id:'posted'};}},delete:async()=>{}};
+  await sendTextPostCard(message,{markRetrieved:async()=>{}},{platform:'x',platformName:'X',mediaId:'123',originalUrl:url,
+    textPost:{text:'Rev it up 🥵🥵 https://t.co/self',displayName:'🌟 Decorative name'},
+    displayMetadata:{username:'actualuser',redundantUrls:['https://t.co/self']},originalDate:'2026-12-07'});
+  assert.equal(sent.length,1);assert.equal(sent[0].embeds[0].data.author.name,'@actualuser');
+  assert.ok(sent[0].embeds[0].data.description.includes('Rev it up 🥵🥵'));assert.ok(!sent[0].embeds[0].data.description.includes('https://t.co/self'));
+  assert.ok(!sent[0].embeds[0].data.description.includes('Shared by'));assert.equal(sent[0].components[0].components[0].data.url,url);
 });

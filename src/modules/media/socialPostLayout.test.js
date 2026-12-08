@@ -32,7 +32,7 @@ for (const platform of ['Facebook','Instagram','TikTok','Threads','X','YouTube']
         assert.equal(outputs[0].payload.embeds,undefined);
         assert.ok(outputs.every(out=>out.payload.files.length>0));
         assert.equal(footer.files.length,2);
-        assert.equal(footer.embeds[0].data.description, '@straykids • Sep 20, 2026' + (comment ? '' : '\nShared by <@123>'));
+        assert.equal(footer.embeds[0].data.description, '**@straykids**\nSep 20, 2026' + (comment ? '' : ' · Shared by <@123>'));
         assert.equal((JSON.stringify(outputs.map(out=>out.payload)).match(/<@123>/g)||[]).length,1);
         assert.equal(footer.components[0].components[0].data.label,`View on ${platform}`);
         assert.equal(footer.components[0].components[0].data.url,'https://example.com/original');
@@ -47,11 +47,12 @@ for (const platform of ['Facebook','Instagram','TikTok','Threads','X','YouTube']
       if(comment) assert.ok(payload.content.endsWith(comment));
       else assert.doesNotMatch(payload.content,/says:/);
       const embed=payload.embeds[0].toJSON();
-      assert.equal(embed.description,'Original source text');
-      if(comment) assert.equal(embed.fields,undefined);
-      else assert.equal(embed.fields[0].value,'Shared by <@123>');
+      assert.ok(embed.description.endsWith('**ORIGINAL CAPTION**\n\nOriginal source text'));
+      assert.equal(embed.fields,undefined);
+      assert.equal(embed.description.includes('Shared by <@123>'),!comment);
       assert.equal((JSON.stringify(payload).match(/<@123>/g)||[]).length,1);
-      assert.equal(embed.timestamp,'2026-09-20T12:00:00.000Z');
+      assert.equal(embed.timestamp,undefined);
+      assert.ok(embed.description.startsWith('Sep 20, 2026'));
       assert.equal(embed.footer,undefined);
       assert.equal(payload.components[0].components[0].data.label,`View on ${platform}`);
     }
@@ -97,11 +98,11 @@ test('empty or whitespace-only comments retain exactly one Shared by attribution
     const options={platform:'X',sharedById:'123',creator:'official',handle:'official',originalDate:'2026-09-20T12:00:00Z',originalUrl:'https://x.com/a/status/1',memberComment};
     const card=formatMediaCard(options);
     assert.equal(card.header,'X');
-    assert.equal(card.footer,'@official • Sep 20, 2026\nShared by <@123>');
+    assert.equal(card.footer,'**@official**\nSep 20, 2026 · Shared by <@123>');
     const payload=buildTextPostMessage({...options,text:'Original source text'});
     assert.equal(payload.content,'X');
-    assert.equal(payload.embeds[0].data.fields.length,1);
-    assert.equal(payload.embeds[0].data.fields[0].value,'Shared by <@123>');
+    assert.equal(payload.embeds[0].data.fields,undefined);
+    assert.ok(payload.embeds[0].data.description.includes('Shared by <@123>'));
   }
 });
 
