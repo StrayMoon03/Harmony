@@ -115,6 +115,7 @@ def record_post_text(records, diagnostics):
         text = caption.get("text") if isinstance(caption, dict) else None
         if not isinstance(text, str) or not text.strip():
             continue
+        diagnostics["_postCode"] = record.get("code") or record.get("shortcode")
         user = record.get("user") if isinstance(record.get("user"), dict) else {}
         avatar = user.get("profile_pic_url")
         taken_at = record.get("taken_at")
@@ -140,6 +141,11 @@ def text_only_post_details(record_signals, exact_post_url):
     """Text and author of a confirmed text-only exact post, or None."""
     if not record_signals.get("exactRecordTextOnly"):
         return None
+    return original_post_details(record_signals, exact_post_url)
+
+
+def original_post_details(record_signals, exact_post_url):
+    """Caption evidence already captured from the exact post, including media posts."""
     if record_signals.get("_postTextConflict"):
         return None
     details = record_signals.get("_postText")
@@ -856,6 +862,10 @@ def main():
     text_post = text_only_post_details(record_signals, final_url)
     if text_post:
         result["textPost"] = text_post
+    information = original_post_details(record_signals, final_url)
+    if information:
+        information["code"] = record_signals.get("_postCode")
+        result["postInformation"] = information
     print("HARMONY_THREADS_BROWSER:" + json.dumps(result, separators=(",", ":")))
 
 

@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { probeFile } = require("./downloader");
-const { extractThreadsCreator } = require("./threads");
+const { extractThreadsCreator, extractThreadsId } = require("./threads");
 const { withBrowserLock } = require("./browserLock");
 
 const execFileAsync = promisify(execFile);
@@ -728,6 +728,15 @@ function sanitizeThreadsTextPost(raw, finalUrl) {
   };
 }
 
+function sanitizeThreadsPostInformation(raw, finalUrl) {
+  if (!isExactThreadsPostUrl(finalUrl)) return null;
+  if (!raw || raw.code !== extractThreadsId(finalUrl)) return null;
+  const safe = sanitizeThreadsTextPost(raw, finalUrl);
+  if (!safe) return null;
+  return { webpage_url: finalUrl, code: extractThreadsId(finalUrl), text: safe.text,
+    truncated: raw.text.length >= 10000, timestamp: raw.takenAt || null };
+}
+
 async function inspectThreadsWithBrowser(url, browserOptions = {}) {
   const pythonPath = process.env.PYTHON_PATH || "python3";
   const cookiePath = browserOptions.withoutCookies
@@ -801,6 +810,9 @@ async function inspectThreadsWithBrowser(url, browserOptions = {}) {
 
     return {
       candidates,
+      ...(result.postInformation ? { postInformation: sanitizeThreadsPostInformation(
+        result.postInformation, typeof result.finalUrl === "string" ? result.finalUrl : url
+      ) } : {}),
       finalUrl:
         typeof result.finalUrl === "string"
           ? result.finalUrl
@@ -1165,6 +1177,7 @@ async function downloadThreadsMedia(url, options = {}) {
     // post article; if it cannot prove that scope, fail closed instead of
     // uploading unrelated media.
     let browserTextOnly = false;
+    let postInformation = null;
     const textOnlyResult = async (textPost) => {
       await fs.rm(jobDir, { recursive: true, force: true });
       console.log("Threads text-only post; sharing its text card.");
@@ -1174,6 +1187,8 @@ async function downloadThreadsMedia(url, options = {}) {
         platform: "threads",
         textOnly: true,
         textPost,
+        postInformation: { webpage_url: finalUrl, code: extractThreadsId(finalUrl), text: textPost.text,
+          truncated: textPost.text.length >= 10000 },
         creator: textPost.handle ? `@${textPost.handle}` : extractThreadsCreator(finalUrl),
         ...(authFailure ? { socialAuthFailureKind: authFailure.kind, socialAuthFailureCategory: authFailure.category } : {}),
       };
@@ -1190,6 +1205,7 @@ async function downloadThreadsMedia(url, options = {}) {
         browserTextOnly = browserResult.textOnly === true;
         candidates = browserResult.candidates;
         finalUrl = browserResult.finalUrl || finalUrl;
+        postInformation = browserResult.postInformation || null;
         if (browserTextOnly && browserResult.textPost) {
           // Threads' own exact record says the post has no photo or video.
           // Anything else on the page (badges, avatars) is not the post's
@@ -1253,6 +1269,7 @@ async function downloadThreadsMedia(url, options = {}) {
             if (anonymous.candidates.length) {
               candidates = anonymous.candidates;
               finalUrl = anonymous.finalUrl || finalUrl;
+              postInformation = anonymous.postInformation || null;
               console.log(
                 `Threads cookieless browser retry found ${candidates.length} media candidate(s).`
               );
@@ -1496,6 +1513,7 @@ async function downloadThreadsMedia(url, options = {}) {
       files,
       rawDir: jobDir,
       platform: "threads",
+      ...(postInformation ? { postInformation } : {}),
       creator:
         fallbackCreator ||
         options.discordEmbedFallback?.creator ||
@@ -1527,4 +1545,5 @@ module.exports = {
   shouldUseScopedBrowserDirectly,
   logThreadsBrowserDiagnostics,
   sanitizeThreadsTextPost,
+  sanitizeThreadsPostInformation,
 };

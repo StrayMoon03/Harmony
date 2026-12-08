@@ -116,6 +116,27 @@ class DiagnosticsTests(unittest.TestCase):
         safe = self.collect(Page({}), signals)
         self.assertNotIn("Hello", json.dumps(safe))
 
+    def test_media_caption_evidence_reuses_exact_record_without_changing_text_only_classification(self):
+        signals = {}
+        record = dict(self.text_record(text="공연 안내"), media_type=2,
+                      video_versions=[{"url": "https://scontent-a.fbcdn.net/owned.mp4"}])
+        browser.record_diagnostic_signals(record, "EXACT", signals)
+        url = "https://www.threads.com/@author/post/EXACT"
+        self.assertIsNone(browser.text_only_post_details(signals, url))
+        self.assertEqual(browser.original_post_details(signals, url)["text"], "공연 안내")
+        self.assertEqual(signals["_postCode"], "EXACT")
+        self.assertIsNone(browser.original_post_details(signals, "https://www.threads.com/@other/post/EXACT"))
+        self.assertNotIn("공연", json.dumps(self.collect(Page({}), signals)))
+
+    def test_media_caption_evidence_rejects_nested_and_conflicting_text(self):
+        url = "https://www.threads.com/@author/post/EXACT"
+        signals = {}
+        browser.record_diagnostic_signals({"code": "EXACT", "quoted_post": self.text_record("OTHER", "Wrong")}, "EXACT", signals)
+        self.assertIsNone(browser.original_post_details(signals, url))
+        browser.record_diagnostic_signals(self.text_record(text="First"), "EXACT", signals)
+        browser.record_diagnostic_signals(self.text_record(text="Conflicting"), "EXACT", signals)
+        self.assertIsNone(browser.original_post_details(signals, url))
+
     def test_nested_foreign_post_text_is_never_used(self):
         signals = {}
         wrapper = {"code": "EXACT", "media_type": 19,
