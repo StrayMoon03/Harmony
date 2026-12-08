@@ -40,9 +40,30 @@ test("text-only posts are shared as a card and recorded as a successful share", 
   assert.equal(retrieved, true);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].embeds[0].data.description, "Only words here");
-  assert.equal(sent[0].embeds[0].data.footer.text, "Text-only post from Threads");
+  assert.equal(sent[0].embeds[0].data.footer, undefined);
   assert.equal(deleted, true);
   assert.equal(inserted[0].messageId, "card-1");
   assert.equal(inserted[0].creator, "@author");
   assert.equal(inserted[0].mediaId, "TEXT123");
+});
+
+for(const fail of [false,true]) test(`long text-card comments ${fail ? 'roll back partial presentation on failure' : 'remain above the source card without truncation'}`, async t=>{
+  const insert=shareStore.insert, rows=[];
+  shareStore.insert=row=>rows.push(row); t.after(()=>{shareStore.insert=insert;});
+  const url='https://x.com/a/status/1', comment='🙂'.repeat(985)+'ok';
+  const sent=[]; let sourceDeleted=false;
+  const message={id:'source-long',content:`${comment} ${url}`,author:{id:'123456789012345678',username:'Amy'},guild:{id:'guild'},member:{displayName:'Amy'},delete:async()=>{sourceDeleted=true;},channel:{id:'channel',send:async payload=>{
+    if(fail && sent.length===1) throw Error('simulated send failure');
+    const out={id:`out-${sent.length}`,payload,delete:async()=>{out.deleted=true;}};sent.push(out);return out;
+  }}};
+  const invoke=()=>sendTextPostCard(message,{markRetrieved:async()=>{}},{platform:'x',platformName:'X',mediaId:'1',originalUrl:url,textPost:{text:'Original source words',handle:'official'}});
+  if(fail) { await assert.rejects(invoke,/simulated send failure/); assert.ok(sent[0].deleted); assert.equal(sourceDeleted,false); assert.equal(rows.length,0); }
+  else {
+    await invoke(); assert.ok(sent.length>1); assert.ok(sourceDeleted);
+    assert.equal(sent.map(o=>o.payload.content).join(''),`X\n**<@123456789012345678> says:** ${comment}`);
+    assert.ok(sent.every(o=>o.payload.content.length<=2000));
+    assert.ok(sent.slice(0,-1).every(o=>!o.payload.embeds));
+    assert.equal(sent.at(-1).payload.embeds[0].data.description,'Original source words');
+    assert.equal(rows.length,1); assert.equal(rows[0].messageId,sent.at(-1).id);
+  }
 });

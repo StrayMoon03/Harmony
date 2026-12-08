@@ -61,7 +61,7 @@ test("missing original creator degrades gracefully", () => {
   assert.doesNotMatch(card.footer, /Unknown creator/);
 });
 
-test("member comment uses a bold quoted attribution without repeating the mention", () => {
+test("member comment is readable above media while attribution stays beneath it", () => {
   const card = formatMediaCard({
     platform: "TikTok",
     mediaType: "Video",
@@ -71,12 +71,9 @@ test("member comment uses a bold quoted attribution without repeating the mentio
     sharedById: "123456789012345678",
     memberComment: "OMG HIS HAIR 😂",
   });
-  assert.equal(card.header, "TikTok");
-  assert.equal(
-    card.footer,
-    "@originalcreator • Sep 23, 2026\nShared by <@123456789012345678>\n\n**💬 <@123456789012345678>**\n> OMG HIS HAIR 😂"
-  );
-  assert.equal((card.footer.match(/<@123456789012345678>/g) || []).length, 2);
+  assert.equal(card.header, "TikTok\n**<@123456789012345678> says:** OMG HIS HAIR 😂");
+  assert.equal(card.footer, "@originalcreator • Sep 23, 2026\nShared by <@123456789012345678>");
+  assert.equal((card.footer.match(/<@123456789012345678>/g) || []).length, 1);
   assert.doesNotMatch(card.footer, /MEMBER COMMENT|said:/);
   assert.equal(card.buttonLabel, "View on TikTok");
   assert.equal(card.buttonUrl, "https://www.tiktok.com/@creator/video/123");

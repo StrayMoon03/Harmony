@@ -50,7 +50,8 @@ test("long YouTube streaming preview uses Harmony header, player, and details la
   assert.match(sent[2].payload.embeds[0].data.description, /42-minute video plays through YouTube/);
   assert.match(sent[2].payload.embeds[0].data.description, /@DICON • Nov 16, 2026/);
   assert.match(sent[2].payload.embeds[0].data.description, /Shared by <@member-1>/);
-  assert.match(sent[2].payload.embeds[0].data.description, /Today's video!/);
+  assert.match(sent[0].payload.content, /\*\*<@member-1> says:\*\* Today's video!/);
+  assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /Today's video!/);
   assert.equal(sent[2].payload.components[0].components[0].data.url, originalUrl);
   assert.equal(originalEmbedsSuppressed, true);
   assert.deepEqual(trackedOutputs, [
@@ -120,4 +121,22 @@ test("YouTube streaming layout removes partial output if a later send fails", as
     /send failed/
   );
   assert.deepEqual(deleted, ["sent-1"]);
+});
+
+test('long YouTube member comments stay before the player and every output remains tracked',async t=>{
+  const add=shareStore.addOutputMessage, tracked=[];
+  shareStore.addOutputMessage=(...args)=>tracked.push(args); t.after(()=>{shareStore.addOutputMessage=add;});
+  const comment='🙂'.repeat(985)+'ok',url='https://www.youtube.com/watch?v=abcdefghijk';
+  const card=formatMediaCard({platform:'YouTube',sharedById:'123456789012345678',memberComment:comment,originalUrl:url,creator:'official'});
+  const sent=[];const message={id:'long-source',channel:{id:'room',send:async payload=>{
+    const out={id:`out-${sent.length}`,payload,channelId:'room'}; sent.push(out);return out;
+  }},suppressEmbeds:async()=>{}};
+  const ids=await sendYouTubeStreamingPreview(message,{originalUrl:url,cardText:card,durationMinutes:42});
+  const player=sent.findIndex(out=>out.payload.content===url);
+  assert.ok(player>1);
+  assert.equal(sent.slice(0,player).map(out=>out.payload.content).join(''),card.header);
+  assert.ok(sent.slice(0,player).every(out=>out.payload.content.length<=2000));
+  assert.equal(sent.at(-1).payload.components[0].components[0].data.url,url);
+  assert.doesNotMatch(sent.at(-1).payload.embeds[0].data.description,/🙂|says:/);
+  assert.deepEqual(tracked.map(row=>row[1]),ids);
 });

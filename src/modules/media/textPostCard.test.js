@@ -25,7 +25,7 @@ test("text card carries the post text, author, link, time, color, and footer", (
   });
   assert.equal(embed.timestamp, "2026-11-16T12:01:20.000Z");
   assert.equal(embed.color, 0xffffff);
-  assert.equal(embed.footer.text, "Text-only post from Threads");
+  assert.equal(embed.footer, undefined);
   assert.equal(embed.fields[0].value, "Shared by <@123456789012345678>");
   assert.equal(payload.components[0].components[0].data.url, base.originalUrl);
   assert.equal(payload.components[0].components[0].data.label, "View on Threads");
@@ -46,12 +46,13 @@ test("missing optional details are simply left out", () => {
   assert.equal(embed.author.name, "@rarebinswitzerland");
   assert.equal(embed.author.icon_url, undefined);
   assert.equal(embed.timestamp, undefined);
-  assert.equal(embed.fields[1].value, "Look at this");
+  assert.equal(embed.fields.length, 1);
+  assert.equal(buildTextPostMessage({ ...base, memberComment: "Look at this" }).content, "Threads\n**<@123456789012345678> says:** Look at this");
 });
 
 test("X uses its own color and footer", () => {
   const payload = buildTextPostMessage({ ...base, platform: "X", originalUrl: "https://x.com/a/status/1" });
   assert.equal(payload.embeds[0].data.color, 0x000000);
-  assert.equal(payload.embeds[0].data.footer.text, "Text-only post from X");
+  assert.equal(payload.embeds[0].data.footer, undefined);
   assert.equal(payload.components[0].components[0].data.label, "View on X");
 });

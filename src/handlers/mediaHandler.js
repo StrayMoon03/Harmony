@@ -25,7 +25,7 @@ const {
   getTikTokUploadOptions,
 } = require("../modules/media/tiktokDownloader");
 const { classify } = require("../modules/media/classifier");
-const { formatMediaCard, extractOriginalDate } = require("../modules/media/formatter");
+const { formatMediaCard, extractOriginalDate, splitPostHeading } = require("../modules/media/formatter");
 const { buildTextPostMessage } = require("../modules/media/textPostCard");
 const { extractMemberComment } = require("../modules/media/memberComment");
 const { platformHeart } = require("../modules/media/emojiConfig");
@@ -134,8 +134,19 @@ async function sendTextPostCard(message, lifecycle, {
     memberComment: preservation.comment,
   });
   await lifecycle.markRetrieved();
-  const sent = await message.channel.send(payload);
-  await deleteOriginalAfterSuccess(message, [sent.id], preservation.safeToDelete);
+  const outputs = [];
+  const headings = splitPostHeading(payload.content);
+  try {
+    for (const content of headings.slice(0, -1)) {
+      outputs.push(await message.channel.send({ content, allowedMentions: payload.allowedMentions }));
+    }
+    outputs.push(await message.channel.send({ ...payload, content: headings.at(-1) }));
+  } catch (error) {
+    for (const output of outputs) await output.delete?.().catch(() => {});
+    throw error;
+  }
+  const sent = outputs.at(-1);
+  await deleteOriginalAfterSuccess(message, outputs.map(output => output.id), preservation.safeToDelete);
   const creator = storedCreator || (textPost.handle
     ? `@${String(textPost.handle).replace(/^@+/, "")}`
     : "Unknown creator");
@@ -337,11 +348,10 @@ async function sendYouTubeStreamingPreview(
 ) {
   const sent = [];
   try {
-    const headerMessage = await message.channel.send({
-      content: cardText.header || "YouTube",
-      allowedMentions: { parse: [] },
-    });
-    sent.push(headerMessage);
+    for (const content of splitPostHeading(cardText.header || "YouTube")) {
+      const headerMessage = await message.channel.send({ content, allowedMentions: { parse: [] } });
+      sent.push(headerMessage);
+    }
 
     const playerMessage = await message.channel.send({
       content: originalUrl,
