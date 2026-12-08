@@ -20,14 +20,18 @@ function buttonUrlForPlatform(platform, originalUrl) {
   return value.length <= 512 ? value : null;
 }
 
+function hasMemberComment(value) {
+  return Boolean(value && String(value).trim());
+}
+
 // Plain Discord text stays above the original media. Mentions retain the same
 // identity as Shared by; senders keep their existing allowedMentions policy.
 function socialPostHeading({ platform, sharedById, memberComment }) {
   const icon = platformIcon(platform);
   const heading = icon ? `${icon} ${platform}` : platform;
-  if (!memberComment || !String(memberComment).trim()) return heading;
+  if (!hasMemberComment(memberComment)) return heading;
   const member = sharedById ? `<@${sharedById}>` : "Unknown member";
-  return `${heading}\n**${member} says:** ${memberComment}`;
+  return `${heading}\n**${member}:** ${memberComment}`;
 }
 
 // A near-limit member comment plus its heading may exceed Discord's 2,000
@@ -88,8 +92,8 @@ function formatMediaCard({
     header: socialPostHeading({ platform, sharedById, memberComment }),
     footer: [
       authorLine,
-      `Shared by ${sharedBy}`,
-      // Future original-post text/summaries belong after Shared by, before
+      hasMemberComment(memberComment) ? null : `Shared by ${sharedBy}`,
+      // Future original-post text/summaries follow source/optional Shared by, before
       // the existing media note. Phase 1 publishes no placeholder here.
       footerNote || null,
     ].filter((line) => line !== null).join("\n"),
@@ -129,6 +133,7 @@ function extractOriginalDate(metadata) {
 module.exports = {
   formatMediaCard,
   socialPostHeading,
+  hasMemberComment,
   splitPostHeading,
   extractOriginalDate,
   buttonUrlForPlatform,

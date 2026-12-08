@@ -1,5 +1,5 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
-const { buttonUrlForPlatform, socialPostHeading } = require("./formatter");
+const { buttonUrlForPlatform, socialPostHeading, hasMemberComment } = require("./formatter");
 
 // Discord embed limits.
 const DESCRIPTION_LIMIT = 4096;
@@ -83,8 +83,10 @@ function buildTextPostMessage({
   if (date) embed.setTimestamp(date);
 
   const sharedBy = sharedById ? `<@${sharedById}>` : "Unknown member";
-  embed.addFields({ name: "\u200b", value: `Shared by ${sharedBy}` });
-  // Future original-post details follow Shared by; no empty summary field.
+  if (!hasMemberComment(memberComment)) {
+    embed.addFields({ name: "\u200b", value: `Shared by ${sharedBy}` });
+  }
+  // Future original-post details follow source/optional Shared by; no empty summary field.
 
   const buttonUrl = buttonUrlForPlatform(platform, postUrl);
   return {
