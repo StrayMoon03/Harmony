@@ -9,6 +9,7 @@ const {
   EmbedBuilder,
 } = require("discord.js");
 const { asStepRunner } = require("./tiktokTiming");
+const { splitPostHeading } = require("./formatter");
 
 const execFileAsync = promisify(execFile);
 
@@ -714,7 +715,7 @@ const DISCORD_MAX_ATTACHMENTS = 10;
  * Temp files and job directories are cleaned up afterward.
  *
  * Structured successful-post text is split around the media so the platform
- * heading appears above it while submitter/date/comment and the source button
+ * heading and optional member comment appear above it while attribution and the source button
  * appear below it. Legacy string cards remain supported.
  *
  * When more than 10 files are present, Harmony sends the media in batches
@@ -813,11 +814,12 @@ async function uploadMedia(
         : null;
 
       if (structuredCard) {
-        const headerMessage = await sendUploadBatch(message, {
-          content: structuredCard.header || "\u200b",
-          allowedMentions: { parse: [] },
-        });
-        sentMessageIds.push(headerMessage.id);
+        for (const content of splitPostHeading(structuredCard.header)) {
+          const headerMessage = await sendUploadBatch(message, {
+            content, allowedMentions: { parse: [] },
+          });
+          sentMessageIds.push(headerMessage.id);
+        }
       }
 
       for (let i = 0; i < batches.length; i++) {

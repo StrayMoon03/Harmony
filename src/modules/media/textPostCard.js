@@ -1,11 +1,9 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
-const { platformIcon } = require("./emojiConfig");
-const { buttonUrlForPlatform } = require("./formatter");
+const { buttonUrlForPlatform, socialPostHeading } = require("./formatter");
 
 // Discord embed limits.
 const DESCRIPTION_LIMIT = 4096;
 const AUTHOR_NAME_LIMIT = 256;
-const FIELD_VALUE_LIMIT = 1024;
 const URL_LIMIT = 2048;
 
 // Same colors the media cards use for each platform.
@@ -73,8 +71,7 @@ function buildTextPostMessage({
 
   const embed = new EmbedBuilder()
     .setColor(PLATFORM_COLORS[key] ?? 0x5865f2)
-    .setDescription(truncate(String(text || "").trim(), DESCRIPTION_LIMIT) || "\u200b")
-    .setFooter({ text: `Text-only post from ${platform}` });
+    .setDescription(truncate(String(text || "").trim(), DESCRIPTION_LIMIT) || "\u200b");
   if (authorName) {
     embed.setAuthor({
       name: truncate(authorName, AUTHOR_NAME_LIMIT),
@@ -87,17 +84,11 @@ function buildTextPostMessage({
 
   const sharedBy = sharedById ? `<@${sharedById}>` : "Unknown member";
   embed.addFields({ name: "\u200b", value: `Shared by ${sharedBy}` });
-  if (memberComment) {
-    embed.addFields({
-      name: "💬 Comment",
-      value: truncate(memberComment, FIELD_VALUE_LIMIT),
-    });
-  }
+  // Future original-post details follow Shared by; no empty summary field.
 
   const buttonUrl = buttonUrlForPlatform(platform, postUrl);
-  const icon = platformIcon(key);
   return {
-    content: icon ? `${icon} ${platform}` : platform,
+    content: socialPostHeading({ platform, sharedById, memberComment }),
     embeds: [embed],
     components: buttonUrl
       ? [new ActionRowBuilder().addComponents(

@@ -20,6 +20,31 @@ function buttonUrlForPlatform(platform, originalUrl) {
   return value.length <= 512 ? value : null;
 }
 
+// Plain Discord text stays above the original media. Mentions retain the same
+// identity as Shared by; senders keep their existing allowedMentions policy.
+function socialPostHeading({ platform, sharedById, memberComment }) {
+  const icon = platformIcon(platform);
+  const heading = icon ? `${icon} ${platform}` : platform;
+  if (!memberComment || !String(memberComment).trim()) return heading;
+  const member = sharedById ? `<@${sharedById}>` : "Unknown member";
+  return `${heading}\n**${member} says:** ${memberComment}`;
+}
+
+// A near-limit member comment plus its heading may exceed Discord's 2,000
+// character message limit. Split only that plain-text prelude, without losing
+// text or cutting a Unicode emoji/grapheme. Ordinary posts still use one header.
+function splitPostHeading(text) {
+  const chunks = [];
+  let chunk = "";
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(text || "\u200b"))) {
+    if (segment.length > 2000) throw new Error("A text character exceeds Discord's message limit.");
+    if (chunk.length + segment.length > 2000) { chunks.push(chunk); chunk = ""; }
+    chunk += segment;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks;
+}
+
 /**
  * Builds Harmony's media card.
  *
@@ -59,16 +84,14 @@ function formatMediaCard({
   const authorLine = creatorText
     ? `${creatorText}${dateText ? ` • ${dateText}` : ""}`
     : null;
-  const icon = platformIcon(platform);
   return {
-    header: icon ? `${icon} ${platform}` : platform,
+    header: socialPostHeading({ platform, sharedById, memberComment }),
     footer: [
       authorLine,
       `Shared by ${sharedBy}`,
+      // Future original-post text/summaries belong after Shared by, before
+      // the existing media note. Phase 1 publishes no placeholder here.
       footerNote || null,
-      memberComment ? "" : null,
-      memberComment ? `**💬 ${sharedBy}**` : null,
-      memberComment ? `> ${memberComment}` : null,
     ].filter((line) => line !== null).join("\n"),
     buttonLabel: `View on ${platform}`,
     buttonUrl: buttonUrlForPlatform(platform, originalUrl),
@@ -105,6 +128,8 @@ function extractOriginalDate(metadata) {
 
 module.exports = {
   formatMediaCard,
+  socialPostHeading,
+  splitPostHeading,
   extractOriginalDate,
   buttonUrlForPlatform,
 };
