@@ -160,8 +160,11 @@ for (const originalUrl of [
     sent.push(payload);return {id:`out-${sent.length}`,channelId:'room'};
   }},suppressEmbeds:async()=>{}},{originalUrl,cardText,trackOutputMessages:false});
   const player=sent[1],footer=sent[2];
+  assert.equal(sent.length,3,'guidance belongs in the existing footer, never another message');
+  assert.equal(footer.embeds[0].data.description, cardText.footer+'\n\nHaving trouble playing the video here? Try watching it on YouTube.');
   assert.equal(player.content, originalUrl, 'same URL as a direct share; no guessed watch/embed rewrite');
   assert.equal(player.embeds, undefined, 'Discord supplies the native video preview');
+  assert.equal(player.flags, undefined, 'do not suppress the native preview or its title to clean hashtags');
   assert.equal(player.files, undefined, 'no downloaded/reuploaded workaround');
   assert.equal(footer.components[0].components[0].data.url, originalUrl);
   assert.equal(footer.components[0].components[0].data.label,'View on YouTube');

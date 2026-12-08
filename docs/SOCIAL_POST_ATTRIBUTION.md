@@ -83,8 +83,12 @@ workaround. No forced Shorts-to-watch or embed URL rewrite is introduced.
 
 Both duration-specific and generic claims that the video plays through YouTube
 have been removed. The original URL and View on YouTube button remain available
-without promising playback inside Discord. No extra explanatory message is
-added. The existing heading/native-link/attribution message structure, output
+without promising playback inside Discord. The existing attribution/footer adds:
+“Having trouble playing the video here? Try watching it on YouTube.”
+This is optional guidance, not an automatic redirect. No extra message is added.
+Discord-generated preview titles (including any hashtags) are not Harmony caption
+text and remain untouched; native previews are never disabled to clean titles.
+The existing heading/native-link/attribution message structure, output
 tracking and partial-send cleanup remain unchanged. Keeping the native link
 separate from the rich attribution card preserves the existing native unfurl;
 this correction does not attempt to synthesize a video embed or redesign it.

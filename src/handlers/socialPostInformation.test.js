@@ -93,6 +93,7 @@ test('long YouTube external player keeps exactly three existing messages and add
   assert.equal(h.output[1].payload.content,h.source);
   assert.equal(h.output[1].payload.embeds,undefined,'native video unfurl must remain untouched');
   assert.doesNotMatch(h.output[2].payload.embeds[0].data.description,/plays through YouTube|remain full length/);
+  assert.ok(h.output[2].payload.embeds[0].data.description.endsWith('Having trouble playing the video here? Try watching it on YouTube.'));
   assert.ok(h.output[2].payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'));
   assert.equal(h.output[2].payload.components[0].components[0].data.url,h.source);
 });

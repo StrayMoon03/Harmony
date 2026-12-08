@@ -372,7 +372,10 @@ async function sendYouTubeStreamingPreview(
       embeds: [
         new EmbedBuilder()
           .setColor(0xff0000)
-          .setDescription(cardText.footer || "YouTube"),
+          .setDescription([
+            cardText.footer,
+            "Having trouble playing the video here? Try watching it on YouTube.",
+          ].filter(Boolean).join("\n\n")),
       ],
       components: cardText.buttonUrl
         ? [new ActionRowBuilder().addComponents(
