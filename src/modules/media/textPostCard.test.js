@@ -46,8 +46,8 @@ test("missing optional details are simply left out", () => {
   assert.equal(embed.author.name, "@rarebinswitzerland");
   assert.equal(embed.author.icon_url, undefined);
   assert.equal(embed.timestamp, undefined);
-  assert.equal(embed.fields.length, 1);
-  assert.equal(buildTextPostMessage({ ...base, memberComment: "Look at this" }).content, "Threads\n**<@123456789012345678> says:** Look at this");
+  assert.equal(embed.fields, undefined);
+  assert.equal(buildTextPostMessage({ ...base, memberComment: "Look at this" }).content, "Threads\n**<@123456789012345678>:** Look at this");
 });
 
 test("X uses its own color and footer", () => {

@@ -49,8 +49,8 @@ test("long YouTube streaming preview uses Harmony header, player, and details la
   assert.equal(sent[2].payload.embeds[0].data.color, 0xff0000);
   assert.match(sent[2].payload.embeds[0].data.description, /42-minute video plays through YouTube/);
   assert.match(sent[2].payload.embeds[0].data.description, /@DICON • Nov 16, 2026/);
-  assert.match(sent[2].payload.embeds[0].data.description, /Shared by <@member-1>/);
-  assert.match(sent[0].payload.content, /\*\*<@member-1> says:\*\* Today's video!/);
+  assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /Shared by|<@member-1>/);
+  assert.match(sent[0].payload.content, /\*\*<@member-1>:\*\* Today's video!/);
   assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /Today's video!/);
   assert.equal(sent[2].payload.components[0].components[0].data.url, originalUrl);
   assert.equal(originalEmbedsSuppressed, true);

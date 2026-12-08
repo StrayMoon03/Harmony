@@ -60,7 +60,7 @@ for(const fail of [false,true]) test(`long text-card comments ${fail ? 'roll bac
   if(fail) { await assert.rejects(invoke,/simulated send failure/); assert.ok(sent[0].deleted); assert.equal(sourceDeleted,false); assert.equal(rows.length,0); }
   else {
     await invoke(); assert.ok(sent.length>1); assert.ok(sourceDeleted);
-    assert.equal(sent.map(o=>o.payload.content).join(''),`X\n**<@123456789012345678> says:** ${comment}`);
+    assert.equal(sent.map(o=>o.payload.content).join(''),`X\n**<@123456789012345678>:** ${comment}`);
     assert.ok(sent.every(o=>o.payload.content.length<=2000));
     assert.ok(sent.slice(0,-1).every(o=>!o.payload.embeds));
     assert.equal(sent.at(-1).payload.embeds[0].data.description,'Original source words');
