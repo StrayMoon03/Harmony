@@ -1,4 +1,5 @@
 const { platformIcon } = require("./emojiConfig");
+const { creatorLine, secondaryLine } = require('../../services/socialPostAttribution');
 
 function buttonUrlForPlatform(platform, originalUrl) {
   if (!originalUrl) return null;
@@ -71,6 +72,7 @@ function formatMediaCard({
   sharedById,
   memberComment,
   footerNote,
+  displayMetadata,
 }) {
   const parsedDate = originalDate ? new Date(originalDate) : null;
   const dateText = parsedDate && !Number.isNaN(parsedDate.getTime())
@@ -82,21 +84,16 @@ function formatMediaCard({
     })
     : null;
   const sharedBy = sharedById ? `<@${sharedById}>` : "Unknown member";
-  const creatorText = creator && !/^unknown creator$/i.test(String(creator).trim())
-    ? `@${String(creator).trim().replace(/^@+/, "")}`
-    : null;
-  const authorLine = creatorText
-    ? `${creatorText}${dateText ? ` • ${dateText}` : ""}`
-    : null;
+  const authorLine = creatorLine(creator,displayMetadata?.username,String(platform).toLowerCase());
   return {
     header: socialPostHeading({ platform, sharedById, memberComment }),
     footer: [
       authorLine,
-      hasMemberComment(memberComment) ? null : `Shared by ${sharedBy}`,
+      secondaryLine(dateText,hasMemberComment(memberComment)?null:sharedBy),
       // Future original-post text/summaries follow source/optional Shared by, before
       // the existing media note. Phase 1 publishes no placeholder here.
       footerNote || null,
-    ].filter((line) => line !== null).join("\n"),
+    ].filter(Boolean).join("\n"),
     buttonLabel: `View on ${platform}`,
     buttonUrl: buttonUrlForPlatform(platform, originalUrl),
   };

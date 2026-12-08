@@ -4,6 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
 const run = promisify(execFile);
+const { projectDisplayMetadata } = require('./socialPostAttribution');
 const { extractXId } = require('../modules/media/x');
 const { extractInstagramId } = require('../modules/media/instagram');
 const { extractThreadsId } = require('../modules/media/threads');
@@ -44,7 +45,7 @@ function requestIdentity(platform,value) {
 }
 
 // Read only a record's OWN caption, never recurse into quotes, replies or recommendations.
-function evidenceFrom(record, target, method) {
+function evidenceFrom(record, target, method, {displayOnly=false}={}) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
   if(target.alias) {
     // The existing extractor followed the submitted alias. Require its own canonical
@@ -54,7 +55,7 @@ function evidenceFrom(record, target, method) {
     }
     const canonical=[record.webpage_url,record.permalink,record.post_url].map(url=>identity(target.platform,url)).find(Boolean);
     if(!canonical)return null;
-    return evidenceFrom(record,canonical,method);
+    return evidenceFrom(record,canonical,method,{displayOnly});
   }
   const urls = [record.webpage_url, record.permalink, record.post_url, record.tweet_url, record.url]
     .map(value => identity(target.platform, value)).filter(Boolean);
@@ -66,6 +67,9 @@ function evidenceFrom(record, target, method) {
     .filter(value => value !== undefined && value !== null).map(String);
   if (ids.length && ids.some(id => id !== target.id)) return null;
   if (!urls.some(value => value.id === target.id) && !ids.includes(target.id)) return null;
+  if(displayOnly)return projectDisplayMetadata(record,target,method,[record.full_text,record.raw_text?.text,
+    record.caption?.text,record.caption,record.desc,record.content,record.text,record.description]
+    .filter(value=>typeof value==='string').join('\n').slice(0,12000),identity);
   let text = [record.full_text, target.platform==='x'?record.raw_text?.text:null,
     typeof record.caption === 'object' ? record.caption?.text : record.caption,
     target.platform==='tiktok'?record.desc:null, record.content, record.text, record.description]
@@ -90,7 +94,12 @@ function evidenceFrom(record, target, method) {
   const instant=new Date(timestamp > 1e12 ? timestamp : timestamp * 1000);
   const publishedAt = timestamp > 0 && Number.isFinite(instant.getTime()) ? instant.toISOString() :
     typeof record.created_at === 'string' && Number.isFinite(Date.parse(record.created_at)) ? new Date(record.created_at).toISOString() : null;
-  return { platform: target.platform, postId: target.id, text, excerpt, kind:titleOnly?'title':'caption', method, publishedAt };
+  return { platform: target.platform, postId: target.id, text, excerpt, kind:titleOnly?'title':'caption', method, publishedAt,
+    display:projectDisplayMetadata(record,target,method,text,identity) };
+}
+
+function displayFromSource(platform,url,metadata) {
+  try {const target=requestIdentity(String(platform).toLowerCase(),url);return target?evidenceFrom(metadata?._raw||metadata,target,'primary-metadata',{displayOnly:true}):null;}catch{return null;}
 }
 
 function galleryEvidence(data, target) {
@@ -159,4 +168,4 @@ function fallbackMethods(target, { exec = run, fetchImpl = globalThis.fetch } = 
   });
   return methods;
 }
-module.exports = { identity, requestIdentity, evidenceFrom, galleryEvidence, fallbackMethods };
+module.exports = { identity, requestIdentity, evidenceFrom, galleryEvidence, fallbackMethods, displayFromSource };

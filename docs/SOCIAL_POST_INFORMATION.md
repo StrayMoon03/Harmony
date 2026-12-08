@@ -93,7 +93,7 @@ Subprocesses receive argument arrays, never shell commands assembled from text.
   copies, isolated tool caches, disabled default configs/postprocessors/downloads,
   and bounded network retries. Temporary directories are removed on success/failure.
 - Information fits inside the existing 4,096-character media embed; text-only cards
-  use a bounded English field within the existing embed/aggregate limits. Streaming
+  display the English result once in the existing caption description. Streaming
   copy is reserved. The feature introduces no additional Discord messages.
 - Internal logs contain only platform and bounded reason codes (missing identity,
   unavailable tool/metadata, timeout, verification failure, budget/cache/provider

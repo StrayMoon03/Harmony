@@ -17,16 +17,16 @@ test("text card carries the post text, author, link, time, color, and footer", (
   const payload = buildTextPostMessage(base);
   const embed = payload.embeds[0].data;
   assert.equal(payload.content, "Threads");
-  assert.equal(embed.description, "Hello Stays!");
+  assert.equal(embed.description, "Nov 16, 2026 · Shared by <@123456789012345678>\n\n────────\n**ORIGINAL CAPTION**\n\nHello Stays!");
   assert.deepEqual(embed.author, {
-    name: "rareb (@rarebinswitzerland)",
+    name: "@rarebinswitzerland",
     icon_url: base.avatarUrl,
     url: base.originalUrl,
   });
-  assert.equal(embed.timestamp, "2026-11-16T12:01:20.000Z");
+  assert.equal(embed.timestamp, undefined);
   assert.equal(embed.color, 0xffffff);
   assert.equal(embed.footer, undefined);
-  assert.equal(embed.fields[0].value, "Shared by <@123456789012345678>");
+  assert.equal(embed.fields, undefined);
   assert.equal(payload.components[0].components[0].data.url, base.originalUrl);
   assert.equal(payload.components[0].components[0].data.label, "View on Threads");
   assert.deepEqual(payload.allowedMentions, { parse: [] });

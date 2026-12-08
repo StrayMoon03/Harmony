@@ -30,7 +30,7 @@ for(const [platform,url] of Object.entries(urls))for(const text of texts)test(`$
     const header=card.header,button=card.buttonUrl;
     await enrichCard(card,source,service.enrich);
     assert.equal(card.header,header);assert.equal(card.buttonUrl,button);
-    assert.ok(card.footer.includes('Original post:'));assert.ok(card.footer.includes('@official • Dec 8, 2026'));
+    assert.ok(card.footer.includes('**ORIGINAL CAPTION**'));assert.ok(card.footer.includes('**@official**\nDec 8, 2026'));
     assert.equal(card.footer.includes('Shared by'),!comment);
     assert.ok(!card.footer.includes('내 의견'));
     assert.ok(card.footer.length<=4096);
@@ -54,7 +54,7 @@ test('failed fallbacks retain a verified excerpt instead of defaulting to blank'
   const source={platform:'instagram',url:urls.instagram,metadata:{_raw:{webpage_url:urls.instagram,description:'Reliable first sentence…'}}};
   const card=formatMediaCard({platform:'Instagram',sharedById:'456',creator:'official',originalUrl:urls.instagram});
   await enrichCard(card,source,service.enrich);
-  assert.equal(attempts,2);assert.match(card.footer,/Excerpt from original post:/);
+  assert.equal(attempts,2);assert.match(card.footer,/Excerpt · more at source/);
 });
 test('all failures omit only information, do not expose errors or alter the existing card',async t=>{
   const reasons=[];
@@ -110,14 +110,15 @@ test('text-only translated information uses the existing card, without duplicati
     const options={platform:'Threads',text:'공연',handle:'official',sharedById:'456',memberComment:comment,originalUrl:urls.threads};
     const payload=buildTextPostMessage(options),header=payload.content;
     await enrichTextCard(payload,{platform:'threads',url:urls.threads,textPost:{text:'공연'}},service.enrich);
-    assert.equal(payload.content,header);assert.equal(payload.embeds[0].data.description,'공연');
-    assert.match(payload.embeds[0].data.fields.at(-1).value,/Concert/);
-    assert.equal(payload.embeds[0].data.fields.length,comment?1:2);
+    assert.equal(payload.content,header);assert.ok(payload.embeds[0].data.description.endsWith('Concert'));
+    assert.equal(payload.embeds[0].data.fields,undefined);
+    assert.equal(payload.embeds[0].data.description.includes('Shared by'),!comment);
     assert.deepEqual(payload.allowedMentions,{parse:[]});
   }
   const english=buildTextPostMessage({platform:'X',text:'English body',originalUrl:urls.x,sharedById:'456'});
   await enrichTextCard(english,{textPost:{text:'English body'}},()=>assert.fail('already displayed'));
-  assert.equal(english.embeds[0].data.fields.length,1);
+  assert.equal(english.embeds[0].data.fields,undefined);
+  assert.ok(english.embeds[0].data.description.endsWith('English body'));
 });
 test('canonical metadata resolves existing aliases; alias token is never treated as a post ID',async t=>{
   const {service}=setup(t);

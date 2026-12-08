@@ -6,6 +6,7 @@ const { promisify } = require("node:util");
 
 const { probeFile } = require("./downloader");
 const { extractXId } = require("./x");
+const { identity, evidenceFrom, galleryEvidence } = require('../../services/socialPostRetrieval');
 
 /**
  * gallery-dl -j can exit 0 while returning an error record such as
@@ -245,6 +246,9 @@ async function downloadFxTwitterMedia(url, jobDir, options = {}) {
 
   const tweet = await fetchFxTwitterStatus(statusId, options);
   const fields = fxTwitterPostFields(tweet);
+  let displayMetadata = null;
+  try { displayMetadata = evidenceFrom(tweet, { platform: 'x', id: statusId, url }, 'fxtwitter', {displayOnly:true}); } catch { /* Display metadata cannot affect retrieval. */ }
+  if (displayMetadata) fields.displayMetadata = displayMetadata;
   const items = fxTwitterMediaItems(tweet);
 
   if (items.length === 0) {
@@ -483,7 +487,11 @@ async function getGalleryDlMeta(url) {
       throw new Error(lookupError);
     }
 
-    return summarizeXGalleryMetadata(data);
+    const summary = summarizeXGalleryMetadata(data);
+    const target = identity('x',url);
+    let displayMetadata = null;
+    try { displayMetadata = target ? galleryEvidence(data,target)?.display : null; } catch { /* Preserve the existing metadata result. */ }
+    return { ...summary, ...(displayMetadata ? { displayMetadata } : {}) };
   } catch (error) {
     console.warn(
       "X gallery-dl metadata lookup failed:",
@@ -545,6 +553,7 @@ async function downloadXMedia(url) {
         platform: "x",
         creator,
         displayName: meta.displayName,
+        ...(meta.displayMetadata ? { displayMetadata: meta.displayMetadata } : {}),
         text: meta.text,
         originalDate: meta.originalDate,
         isGif: false,
@@ -598,6 +607,7 @@ async function downloadXMedia(url) {
           platform: "x",
           creator,
           displayName: meta.displayName,
+          ...(meta.displayMetadata ? { displayMetadata: meta.displayMetadata } : {}),
           text: meta.text,
           originalDate: meta.originalDate,
           isGif,
@@ -658,6 +668,7 @@ async function downloadXMedia(url) {
           platform: "x",
           creator,
           displayName: meta.displayName,
+          ...(meta.displayMetadata ? { displayMetadata: meta.displayMetadata } : {}),
           text: meta.text,
           originalDate: meta.originalDate,
           isGif,
@@ -710,6 +721,7 @@ async function downloadXMedia(url) {
           ...fxResult,
           creator: fxResult.creator || creator,
           displayName: fxResult.displayName || meta.displayName,
+          ...((fxResult.displayMetadata || meta.displayMetadata) ? { displayMetadata: fxResult.displayMetadata || meta.displayMetadata } : {}),
           text: fxResult.text || meta.text,
           originalDate: fxResult.originalDate || meta.originalDate,
           isGif: fxResult.isGif || isGif,
