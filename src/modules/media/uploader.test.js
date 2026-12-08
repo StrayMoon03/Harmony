@@ -93,7 +93,7 @@ test("follow-up batches continue to use ordinary channel sends", async () => {
   assert.equal(replies, 0);
 });
 
-test("successful structured post sends header, media, then footer/comment", async () => {
+test("structured post keeps heading, media, attribution and source button on one message", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "harmony-layout-"));
   const mediaPath = path.join(tempDir, "photo.jpg");
   await fs.writeFile(mediaPath, "test image bytes");
@@ -115,16 +115,14 @@ test("successful structured post sends header, media, then footer/comment", asyn
 
   const ids = await uploadMedia(message, [{ path: mediaPath }], card);
 
-  assert.deepEqual(ids, ["sent-1", "sent-2", "sent-3"]);
+  assert.deepEqual(ids, ["sent-1"]);
   assert.equal(sent[0].content, card.header);
-  assert.equal(sent[0].embeds, undefined);
-  assert.deepEqual(sent[1].files, [mediaPath]);
-  assert.equal(sent[2].embeds[0].data.description, card.footer);
-  assert.equal(sent[2].components[0].components[0].data.label, card.buttonLabel);
-  assert.equal(sent[2].components[0].components[0].data.url, card.buttonUrl);
-  assert.equal(sent[2].components[0].components[0].data.style, 5);
+  assert.deepEqual(sent[0].files, [mediaPath]);
+  assert.equal(sent[0].embeds[0].data.description, card.footer);
+  assert.equal(sent[0].components[0].components[0].data.label, card.buttonLabel);
+  assert.equal(sent[0].components[0].components[0].data.url, card.buttonUrl);
+  assert.equal(sent[0].components[0].components[0].data.style, 5);
   assert.deepEqual(sent[0].allowedMentions, { parse: [] });
-  assert.deepEqual(sent[2].allowedMentions, { parse: [] });
   await fs.rm(tempDir, { recursive: true, force: true });
 });
 

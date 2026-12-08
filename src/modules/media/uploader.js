@@ -714,12 +714,14 @@ const DISCORD_MAX_ATTACHMENTS = 10;
  * Oversized videos are compressed first (AAC-tolerant recovery ladder).
  * Temp files and job directories are cleaned up afterward.
  *
- * Structured successful-post text is split around the media so the platform
- * heading and optional member comment appear above it while attribution and the source button
- * appear below it. Legacy string cards remain supported.
+ * Structured posts keep the heading/comment on the first media message and
+ * the existing attribution embed/button on the last. A standalone footer
+ * would let Discord insert another bot identity between media and attribution.
+ * Legacy string cards remain supported.
  *
  * When more than 10 files are present, Harmony sends the media in batches
- * of 10 between the structured header and footer (Discord attachment limit).
+ * of 10 (Discord attachment limit). Only oversized headings need text-only
+ * messages before the media; their final chunk stays on the first batch.
  *
  * @param {import("discord.js").Message} message
  * @param {Array<{ path: string }>} files
@@ -812,9 +814,10 @@ async function uploadMedia(
       const structuredCard = cardText && typeof cardText === "object"
         ? cardText
         : null;
+      const headings = structuredCard ? splitPostHeading(structuredCard.header) : [];
 
       if (structuredCard) {
-        for (const content of splitPostHeading(structuredCard.header)) {
+        for (const content of headings.slice(0, -1)) {
           const headerMessage = await sendUploadBatch(message, {
             content, allowedMentions: { parse: [] },
           });
@@ -825,6 +828,7 @@ async function uploadMedia(
       for (let i = 0; i < batches.length; i++) {
         const batch = batches[i];
         const isFirst = i === 0;
+        const isLast = i === batches.length - 1;
 
         /** @type {import("discord.js").MessageReplyOptions} */
         const payload = {
@@ -832,8 +836,10 @@ async function uploadMedia(
             const name = attachmentNames[i * DISCORD_MAX_ATTACHMENTS + batchIndex];
             return name ? { attachment: filePath, name } : filePath;
           }),
-          allowedMentions: { repliedUser: false },
+          allowedMentions: structuredCard ? { parse: [] } : { repliedUser: false },
         };
+
+        if (isFirst && structuredCard) payload.content = headings.at(-1);
 
         if (isFirst && !structuredCard) {
           payload.embeds = [
@@ -843,30 +849,24 @@ async function uploadMedia(
           ];
         }
 
-        const sentMessage = await sendUploadBatch(message, payload, isFirst);
-
-        sentMessageIds.push(sentMessage.id);
-      }
-
-      if (structuredCard) {
-        const components = structuredCard.buttonUrl
-          ? [new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setLabel(structuredCard.buttonLabel || "View original")
-              .setStyle(ButtonStyle.Link)
-              .setURL(structuredCard.buttonUrl)
-          )]
-          : [];
-        const footerMessage = await sendUploadBatch(message, {
-          embeds: [
+        if (isLast && structuredCard) {
+          payload.embeds = [
             new EmbedBuilder()
               .setColor(embedColor)
               .setDescription(structuredCard.footer || "\u200b"),
-          ],
-          components,
-          allowedMentions: { parse: [] },
-        });
-        sentMessageIds.push(footerMessage.id);
+          ];
+          payload.components = structuredCard.buttonUrl
+            ? [new ActionRowBuilder().addComponents(
+              new ButtonBuilder()
+                .setLabel(structuredCard.buttonLabel || "View original")
+                .setStyle(ButtonStyle.Link)
+                .setURL(structuredCard.buttonUrl)
+            )]
+            : [];
+        }
+
+        const sentMessage = await sendUploadBatch(message, payload, isFirst);
+        sentMessageIds.push(sentMessage.id);
       }
     });
   } catch (error) {
