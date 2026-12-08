@@ -8,12 +8,13 @@ const {createRequire}=require('node:module');
 const {createService,enrichCard,enrichTextCard}=require('../services/socialPostInformation');
 const {createCache}=require('../stores/socialPostInformationCache');
 const {formatMediaCard}=require('../modules/media/formatter');
+const {buildYouTubeCard,maskedYouTubeLink}=require('../modules/media/youtubeSharePresentation');
 const localRequire=createRequire(__filename);
 const urls={instagram:'https://www.instagram.com/p/ABC/',facebook:'https://www.facebook.com/official/posts/123',
   tiktok:'https://www.tiktok.com/@official/photo/123',x:'https://x.com/official/status/123',
   youtube:'https://www.youtube.com/watch?v=abcdefghijk',threads:'https://www.threads.com/@official/post/ABC'};
 
-async function harness(t,platform,{failure=false,streaming=false,cleanup=false}={}) {
+async function harness(t,platform,{failure=false,streaming=false,cleanup=false,missingTitle=false}={}) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'social-handler-'));
   const file=path.join(root,'original.jpg');await fs.writeFile(file,'ORIGINAL PHOTO BYTES');
   const cache=createCache({filename:':memory:'});t.after(async()=>{cache.close();await fs.rm(root,{recursive:true,force:true});});
@@ -29,6 +30,7 @@ async function harness(t,platform,{failure=false,streaming=false,cleanup=false}=
   const originalLifecycle=localRequire('../modules/media/messageLifecycle');
   const stubs={
     '../services/ytDlp':{getMediaInfo:async()=>({_raw:{webpage_url:source,
+      ...(missingTitle?{}:{title:'Actual video title 🥹'}),
       description:cleanup?'공연 2027-06-18 19:00 KST. 🥵🥵 https://t.co/media https://t.co/tickets\n\n#StrayKids #스테이':'공연 2027-06-18 19:00 KST.',
       ...(cleanup?{uploader_id:'actualuser',entities:{media:[{url:'https://t.co/media'}],urls:[{url:'https://t.co/tickets',expanded_url:'https://tickets.example/register'}]}}:{}),
       timestamp:1796724000},timestamp:1796724000})},
@@ -74,35 +76,48 @@ for(const platform of Object.keys(urls))for(const comment of [null,'내 개인 �
   assert.deepEqual(bytes,['ORIGINAL PHOTO BYTES']);
   const base=formatMediaCard({platform:{x:'X',tiktok:'TikTok',youtube:'YouTube',instagram:'Instagram',facebook:'Facebook',threads:'Threads'}[platform],
     creator:'official',originalUrl:h.source,originalDate:'2026-12-08',sharedById:'456',memberComment:comment});
-  assert.equal(payload.content,base.header);
+  if(platform==='youtube') {
+    assert.equal(payload.content,buildYouTubeCard(h.message,h.source,{webpage_url:h.source,title:'Actual video title 🥹'}).cardText.header);
+    assert.equal(payload.embeds[0].data.description,'Actual video title 🥹');
+    assert.notEqual(payload.embeds[0].data.color,0xff0000);
+  } else {
+    assert.equal(payload.content,base.header);
+    assert.equal(payload.embeds[0].data.description.includes('Shared by'),!comment);
+    assert.equal(payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'),!failure);
+    if(failure)assert.equal(payload.embeds[0].data.description,base.footer);
+    else assert.ok(payload.embeds[0].data.description.includes('Eastern: 2027-06-18 06:00 EDT'));
+  }
   assert.equal(payload.components[0].components[0].data.url,h.source);
-  assert.equal(payload.embeds[0].data.description.includes('Shared by'),!comment);
-  assert.equal(payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'),!failure);
-  if(failure)assert.equal(payload.embeds[0].data.description,base.footer);
-  else assert.ok(payload.embeds[0].data.description.includes('Eastern: 2027-06-18 06:00 EDT'));
   assert.deepEqual(payload.allowedMentions,{parse:[]});
-  assert.equal(h.counts().translations,1);assert.equal(h.record().mediaId,platform==='youtube'?'abcdefghijk':['instagram','threads'].includes(platform)?'ABC':'123');
+  assert.equal(h.counts().translations,platform==='youtube'?0:1);assert.equal(h.record().mediaId,platform==='youtube'?'abcdefghijk':['instagram','threads'].includes(platform)?'ABC':'123');
   // Existing duplicate guard must run before metadata, downloads or enrichment.
   await h.handler.handleMediaMessage(h.message);
-  assert.equal(h.output.length,1);assert.equal(h.counts().downloads,1);assert.equal(h.counts().enrichments,1);
+  assert.equal(h.output.length,1);assert.equal(h.counts().downloads,1);assert.equal(h.counts().enrichments,platform==='youtube'?0:1);
 });
-test('long YouTube external player keeps exactly three existing messages and adds information only to its attribution',async t=>{
+test('YouTube link-only handler requests native preview with title-only information and no caption enrichment',async t=>{
   const h=await harness(t,'youtube',{streaming:true});
   await h.handler.handleMediaMessage(h.message);
   assert.equal(h.output.length,3);
-  assert.equal(h.output[1].payload.content,h.source);
-  assert.equal(h.output[1].payload.embeds,undefined,'native video unfurl must remain untouched');
-  assert.doesNotMatch(h.output[2].payload.embeds[0].data.description,/plays through YouTube|remain full length/);
-  assert.ok(h.output[2].payload.embeds[0].data.description.endsWith('Having trouble playing the video here? Try watching it on YouTube.'));
-  assert.ok(h.output[2].payload.embeds[0].data.description.includes('**ORIGINAL CAPTION**'));
-  assert.equal(h.output[2].payload.components[0].components[0].data.url,h.source);
+  assert.equal(h.output[1].payload.content,maskedYouTubeLink(h.source));
+  assert.equal(h.output[1].payload.embeds,undefined);
+  assert.equal(h.output[1].payload.components[0].components[0].data.url,h.source);
+  assert.deepEqual(h.output[2].payload.embeds[0].data,{description:'Actual video title 🥹'});
+  assert.deepEqual(h.counts(),{translations:0,enrichments:0,downloads:1});
 });
+
 for(const platform of Object.keys(urls))test(`${platform}: actual handler uses verified handle and cleans only proven attachment link`,async t=>{
   const h=await harness(t,platform,{cleanup:true});
   h.message.content=`My comment ❤️ ${h.source}`;
   await h.handler.handleMediaMessage(h.message);
   assert.equal(h.output.length,1);assert.deepEqual(h.output[0].bytes,['ORIGINAL PHOTO BYTES']);
   const payload=h.output[0].payload,description=payload.embeds[0].data.description;
+  if(platform==='youtube') {
+    assert.equal(description,'Actual video title 🥹');
+    assert.ok(payload.content.endsWith('**<@456> says:** My comment ❤️'));
+    assert.deepEqual(payload.allowedMentions,{parse:[]});
+    assert.equal(payload.components[0].components[0].data.url,h.source);
+    return;
+  }
   assert.ok(description.startsWith('**@actualuser**\nDec 8, 2026'));
   assert.ok(!description.includes('Decorative'));assert.ok(!description.includes('Shared by'));
   assert.ok(description.includes('🥵🥵'));assert.ok(!description.includes('https://t.co/media'));
@@ -111,4 +126,18 @@ for(const platform of Object.keys(urls))test(`${platform}: actual handler uses v
   assert.ok(payload.content.endsWith('**<@456>:** My comment ❤️'));
   assert.equal(payload.components[0].components[0].data.url,h.source);
   assert.deepEqual(payload.allowedMentions,{parse:[]});
+});
+
+for(const streaming of [false,true])test(`YouTube missing title keeps existing media delivery without an invented/empty information card: ${streaming}`,async t=>{
+  const h=await harness(t,'youtube',{streaming,missingTitle:true});
+  await h.handler.handleMediaMessage(h.message);
+  if(streaming) {
+    assert.equal(h.output.length,2);
+    assert.equal(h.output[1].payload.content,maskedYouTubeLink(h.source));
+  } else {
+    assert.equal(h.output.length,1);
+    assert.deepEqual(h.output[0].bytes,['ORIGINAL PHOTO BYTES']);
+  }
+  assert.ok(h.output.every(row=>!row.payload.embeds?.length));
+  assert.equal(h.output.at(-1).payload.components[0].components[0].data.url,h.source);
 });

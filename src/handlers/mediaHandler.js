@@ -14,6 +14,7 @@ const X_LIFECYCLE_CUTOFF_MS = 90000;
 const fs = require("node:fs/promises");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
 const { getMediaInfo } = require("../services/ytDlp");
+const { buildYouTubeCard, maskedYouTubeLink } = require("../modules/media/youtubeSharePresentation");
 const { displayFromSource } = require("../services/socialPostRetrieval");
 const { mergeDisplayMetadata } = require('../services/socialPostAttribution');
 const { enrichCard, enrichTextCard } = require("../services/socialPostInformation");
@@ -100,6 +101,7 @@ function recordMediaHealth(platform, result) {
 }
 
 function buildSuccessfulCard(message, processedUrl, options, metadata) {
+  if (options.platform === "YouTube") return buildYouTubeCard(message, options.originalUrl, metadata);
   const preservation = extractMemberComment(message.content, processedUrl);
   return {
     cardText: formatMediaCard({
@@ -362,32 +364,28 @@ async function sendYouTubeStreamingPreview(
       sent.push(headerMessage);
     }
 
+    const sourceButtons = cardText.buttonUrl
+      ? [new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setLabel(cardText.buttonLabel || "View on YouTube")
+          .setStyle(ButtonStyle.Link)
+          .setURL(cardText.buttonUrl)
+      )]
+      : [];
     const playerMessage = await message.channel.send({
-      content: originalUrl,
+      content: maskedYouTubeLink(originalUrl),
+      components: sourceButtons,
       allowedMentions: { parse: [] },
     });
     sent.push(playerMessage);
 
-    const footerMessage = await message.channel.send({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0xff0000)
-          .setDescription([
-            cardText.footer,
-            "Having trouble playing the video here? Try watching it on YouTube.",
-          ].filter(Boolean).join("\n\n")),
-      ],
-      components: cardText.buttonUrl
-        ? [new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setLabel(cardText.buttonLabel || "View on YouTube")
-            .setStyle(ButtonStyle.Link)
-            .setURL(cardText.buttonUrl)
-        )]
-        : [],
-      allowedMentions: { parse: [] },
-    });
-    sent.push(footerMessage);
+    if (cardText.footer) {
+      const titleMessage = await message.channel.send({
+        embeds: [new EmbedBuilder().setDescription(cardText.footer)],
+        allowedMentions: { parse: [] },
+      });
+      sent.push(titleMessage);
+    }
 
     if (trackOutputMessages) {
       for (const output of sent) {
@@ -1153,7 +1151,6 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
             originalUrl,
             originalDate: extractOriginalDate(info),
           }, info);
-          await enrichCard(cardText, { platform: "youtube", url: originalUrl, metadata: info, signal: lifecycle.signal });
           const sentMessageIds = await sendYouTubeStreamingPreview(message, {
             originalUrl,
             cardText,
@@ -1213,14 +1210,13 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       }, info);
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
-      await enrichCard(cardText, { platform: "youtube", url: originalUrl, metadata: info, signal: lifecycle.signal });
       try {
         var sentMessageIds = await uploadMedia(
           message,
           classification.files,
           cardText,
           downloadResult.rawDir,
-          { embedColor: 0xff0000 }
+          { embedColor: null }
         );
       } catch (uploadError) {
         console.warn(
