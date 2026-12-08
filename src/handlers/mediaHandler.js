@@ -14,6 +14,7 @@ const X_LIFECYCLE_CUTOFF_MS = 90000;
 const fs = require("node:fs/promises");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
 const { getMediaInfo } = require("../services/ytDlp");
+const { enrichCard, enrichTextCard } = require("../services/socialPostInformation");
 const { downloadMedia } = require("../modules/media/downloader");
 const {
   downloadFacebookMedia,
@@ -120,6 +121,8 @@ async function sendTextPostCard(message, lifecycle, {
   originalUrl,
   textPost,
   creator: storedCreator,
+  metadata,
+  postInformation,
 }) {
   const preservation = extractMemberComment(message.content, originalUrl);
   const payload = buildTextPostMessage({
@@ -134,6 +137,7 @@ async function sendTextPostCard(message, lifecycle, {
     memberComment: preservation.comment,
   });
   await lifecycle.markRetrieved();
+  await enrichTextCard(payload, { platform, url: originalUrl, metadata, postInformation, textPost, signal: lifecycle.signal });
   const outputs = [];
   const headings = splitPostHeading(payload.content);
   try {
@@ -595,6 +599,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "instagram", url: originalUrl, metadata: info, signal: lifecycle.signal });
       const sentMessageIds = await uploadMedia(
         message,
         classification.files,
@@ -727,6 +732,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "facebook", url: normalizedUrl, metadata: info, signal: lifecycle.signal });
       const uploadResult = await uploadFacebookMediaOrPreserveOriginal(
         message,
         classification.files,
@@ -904,6 +910,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "tiktok", url: normalizedUrl, metadata: info, signal: lifecycle.signal });
       timing.summary("retrieved", {
         isPhotoPost,
         fileCount: classification.files.length,
@@ -990,6 +997,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
           await sendTextPostCard(message, lifecycle, {
             platform,
             platformName: "X",
+            metadata: info,
             mediaId,
             originalUrl,
             creator: downloadResult.creator || "Unknown creator",
@@ -1042,6 +1050,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "x", url: originalUrl, metadata: info, signal: lifecycle.signal });
       try {
         var sentMessageIds = await uploadMedia(
           message,
@@ -1137,6 +1146,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
             originalUrl,
             originalDate: extractOriginalDate(info),
           });
+          await enrichCard(cardText, { platform: "youtube", url: originalUrl, metadata: info, signal: lifecycle.signal });
           const sentMessageIds = await sendYouTubeStreamingPreview(message, {
             originalUrl,
             cardText,
@@ -1199,6 +1209,7 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "youtube", url: originalUrl, metadata: info, signal: lifecycle.signal });
       try {
         var sentMessageIds = await uploadMedia(
           message,
@@ -1293,6 +1304,8 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
         await sendTextPostCard(message, lifecycle, {
           platform,
           platformName: "Threads",
+          metadata: info,
+          postInformation: downloadResult.postInformation,
           mediaId,
           originalUrl,
           textPost: downloadResult.textPost,
@@ -1327,6 +1340,8 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       });
 
       await markRetrievedOrCleanup(lifecycle, downloadResult);
+      await enrichCard(cardText, { platform: "threads", url: originalUrl, metadata: info, postInformation: downloadResult.postInformation,
+        signal: lifecycle.signal, footerNote: downloadResult.previewOnly ? "This is a preview image from the original Threads video." : undefined });
       const sentMessageIds = await uploadMedia(
         message,
         classification.files,
