@@ -3,6 +3,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { withBrowserLock } = require("./browserLock");
+const { createInstagramLinkSessionBudget } = require("./instagramSessionCap");
 const exec = promisify(execFile);
 const MAX_BYTES = 100 * 1024 * 1024;
 const DIAGNOSTIC_KEYS = new Set([
@@ -178,6 +179,11 @@ async function downloadInstagramReel(url, jobDir, options = {}) {
   // A public pass that only produced a silent copy may still have a version
   // with sound when signed in, so give the session one chance at audio.
   if (publicResult && (publicResult.hasAudio !== false || !cookiesConfigured || options.signal?.aborted)) return publicResult;
+  const sessionBudget = options.sessionBudget || createInstagramLinkSessionBudget({ env });
+  if (!(await sessionBudget.allow("reel-browser"))) {
+    if (publicResult) return publicResult;
+    throw publicFailure;
+  }
   console.log("Instagram reel browser retrying with Harmony's Instagram session.");
   try {
     const sessionResult = await runReelBrowser(url, code, jobDir, options, true);

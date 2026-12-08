@@ -3,6 +3,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { withBrowserLock } = require("./browserLock");
+const { createInstagramLinkSessionBudget } = require("./instagramSessionCap");
 const exec = promisify(execFile);
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
@@ -119,6 +120,8 @@ async function downloadInstagramPhotos(url, jobDir, options = {}) {
     return await attempt(false);
   } catch (error) {
     if (options.signal?.aborted || !env.INSTAGRAM_COOKIES) throw error;
+    const sessionBudget = options.sessionBudget || createInstagramLinkSessionBudget({ env });
+    if (!(await sessionBudget.allow("photo-browser"))) throw error;
     // Some posts (for example accounts with a viewer minimum age) only open
     // for a signed-in viewer. Retry once with Harmony's own Instagram session.
     console.log("Instagram photo browser retrying with Harmony's Instagram session.");

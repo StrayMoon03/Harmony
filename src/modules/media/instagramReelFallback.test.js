@@ -146,7 +146,9 @@ async function routedDownload(url, expected) {
     assert.deepEqual(routes, [expected]);
     assert.equal(result.files.length, 1);
     assert.equal(receivedSignal, controller.signal);
-    assert.deepEqual(commandOptions.map(item => item.options.timeout), [120000, 45000]);
+    // gallery-dl runs after the browser now, so a browser success ends the job
+    // before gallery-dl (45 s timeout) is reached.
+    assert.deepEqual(commandOptions.map(item => item.options.timeout), [120000]);
     assert.ok(commandOptions.every(item => item.options.signal === controller.signal));
     assert.ok(commandOptions[0].args.includes("--no-playlist"));
     assert.ok(!commandOptions[0].args.includes("--cookies"));

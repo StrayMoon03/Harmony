@@ -196,10 +196,11 @@ test("gallery-dl and the browser each try public before the session", async () =
     ytDlp: () => { throw new Error("yt-dlp failed"); },
   });
   assert.match(error.message, /exhausted its safe download methods/);
+  // gallery-dl now runs after the browser fallback.
   assert.deepEqual(calls, [
     "yt-dlp:public", "yt-dlp:session",
-    "gallery-dl:public", "gallery-dl:session",
     "browser:n/a",
+    "gallery-dl:public", "gallery-dl:session",
   ]);
 });
 
@@ -209,7 +210,7 @@ test("a public gallery-dl success stops before the gallery-dl session pass", asy
     gallery: ({ video }) => video("gallery.mp4", true),
   });
   assert.equal(value.files[0].path, "gallery.mp4");
-  assert.deepEqual(calls, ["yt-dlp:public", "yt-dlp:session", "gallery-dl:public"]);
+  assert.deepEqual(calls, ["yt-dlp:public", "yt-dlp:session", "browser:n/a", "gallery-dl:public"]);
 });
 
 test("a silent public gallery-dl reel gets a session pass for audio, and the silent copy is kept if that fails", async () => {
@@ -229,7 +230,7 @@ test("a silent public gallery-dl reel gets a session pass for audio, and the sil
 
 test("without a cookie file every stage runs only once and never logged in", async () => {
   const { calls } = await runDownloadScenario({ cookieFile: false, ytDlp: () => { throw new Error("yt-dlp failed"); } });
-  assert.deepEqual(calls, ["yt-dlp:public", "gallery-dl:public", "browser:n/a"]);
+  assert.deepEqual(calls, ["yt-dlp:public", "browser:n/a", "gallery-dl:public"]);
 });
 
 test("only a failed session attempt marks the session as unhealthy", async () => {
