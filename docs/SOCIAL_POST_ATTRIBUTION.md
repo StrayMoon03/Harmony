@@ -113,3 +113,10 @@ causes, not a diagnosis of this Short. Relevant official references:
 An authorized Discord desktop/mobile comparison of the original Short and a
 regular video remains a manual Q-review check. No production changes are
 required to review this implementation.
+
+## YouTube-specific exception (Issue #380)
+
+YouTube's actual share handler now uses the isolated heading/title-only presentation
+in [YOUTUBE_SHARE_PRESENTATION.md](YOUTUBE_SHARE_PRESENTATION.md). That correction
+supersedes this document's general caption layout and earlier playback-help wording
+for YouTube only. The five other platforms retain the formatting described above.

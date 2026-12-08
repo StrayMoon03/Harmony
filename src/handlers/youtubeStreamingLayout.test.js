@@ -1,175 +1,95 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { sendYouTubeStreamingPreview } = require("./mediaHandler");
-const { formatMediaCard } = require("../modules/media/formatter");
-const shareStore = require("../stores/shareStore");
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { sendYouTubeStreamingPreview } = require('./mediaHandler');
+const { buildYouTubeCard, maskedYouTubeLink } = require('../modules/media/youtubeSharePresentation');
+const { extractYouTubeId } = require('../modules/media/youtube');
+const shareStore = require('../stores/shareStore');
 
-test("long YouTube streaming preview uses Harmony header, player, and details layout", async (t) => {
+function fixture(url, comment) {
   const sent = [];
-  const trackedOutputs = [];
-  const originalAddOutputMessage = shareStore.addOutputMessage;
-  shareStore.addOutputMessage = (...args) => trackedOutputs.push(args);
-  t.after(() => { shareStore.addOutputMessage = originalAddOutputMessage; });
-  let originalEmbedsSuppressed = false;
-  const originalUrl = "https://www.youtube.com/watch?v=abcdefghijk";
-  const cardText = formatMediaCard({
-    platform: "YouTube",
-    creator: "DICON",
-    originalDate: "2026-11-16T00:00:00.000Z",
-    originalUrl,
-    sharedById: "member-1",
-    memberComment: "Today's video!",
-  });
   const message = {
-    id: "source-message-1",
-    channel: {
-      id: "channel-1",
-      send: async (payload) => {
-        const output = { id: `output-${sent.length + 1}`, channelId: "channel-1", payload };
-        sent.push(output);
-        return output;
-      },
-    },
-    reply: async () => assert.fail("streaming player should use a standalone message"),
-    suppressEmbeds: async (value) => { originalEmbedsSuppressed = value; },
-  };
-
-  const ids = await sendYouTubeStreamingPreview(message, {
-    originalUrl,
-    cardText,
-    durationMinutes: 42,
-  });
-
-  assert.deepEqual(sent.map((item) => item.payload.content || "player"), [
-    cardText.header,
-    originalUrl,
-    "player",
-  ]);
-  assert.deepEqual(ids, ["output-1", "output-2", "output-3"]);
-  assert.equal(sent[2].payload.embeds[0].data.color, 0xff0000);
-  assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /plays through YouTube|remain full length/);
-  assert.match(sent[2].payload.embeds[0].data.description, /\*\*@DICON\*\*\nNov 16, 2026/);
-  assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /Shared by|<@member-1>/);
-  assert.match(sent[0].payload.content, /\*\*<@member-1>:\*\* Today's video!/);
-  assert.doesNotMatch(sent[2].payload.embeds[0].data.description, /Today's video!/);
-  assert.equal(sent[2].payload.components[0].components[0].data.url, originalUrl);
-  assert.equal(originalEmbedsSuppressed, true);
-  assert.deepEqual(trackedOutputs, [
-    ["source-message-1", "output-1", "channel-1"],
-    ["source-message-1", "output-2", "channel-1"],
-    ["source-message-1", "output-3", "channel-1"],
-  ]);
-});
-
-test("intentionally deleted YouTube source does not associate its replacement card with the source", async (t) => {
-  const trackedOutputs = [];
-  const sent = [];
-  const originalAddOutputMessage = shareStore.addOutputMessage;
-  shareStore.addOutputMessage = (...args) => trackedOutputs.push(args);
-  t.after(() => { shareStore.addOutputMessage = originalAddOutputMessage; });
-
-  const message = {
-    id: "source-message-being-replaced",
-    channel: {
-      id: "channel-1",
-      send: async (payload) => {
-        const output = {
-          id: `output-${sent.length + 1}`,
-          channelId: "channel-1",
-          payload,
-        };
-        sent.push(output);
-        return output;
-      },
-    },
+    id: 'source', author: { id: '456' }, content: comment ? `${comment}\n${url}` : url,
+    channel: { id: 'room', send: async payload => {
+      const output = { id: `out-${sent.length}`, channelId: 'room', payload };
+      sent.push(output); return output;
+    } },
     suppressEmbeds: async () => {},
   };
+  const { cardText } = buildYouTubeCard(message, url, { _raw: {
+    id: extractYouTubeId(url), title: 'Actual video title 🥹',
+    description: 'Unwanted caption #tag #tag2', uploader: 'Decorative name',
+  } });
+  return { message, cardText, sent };
+}
 
-  const ids = await sendYouTubeStreamingPreview(message, {
-    originalUrl: "https://www.youtube.com/watch?v=abcdefghijk",
-    cardText: { header: "YouTube", footer: "Shared by member", buttonUrl: null },
-    durationMinutes: 42,
-    trackOutputMessages: false,
-  });
-
-  assert.equal(ids.length, 3);
-  assert.deepEqual(trackedOutputs, []);
-});
-
-test("YouTube streaming layout removes partial output if a later send fails", async () => {
-  const deleted = [];
-  let calls = 0;
-  const message = {
-    channel: {
-      id: "channel-1",
-      send: async () => {
-        calls += 1;
-        if (calls === 2) throw new Error("send failed");
-        const id = `sent-${calls}`;
-        return { id, delete: async () => { deleted.push(id); } };
-      },
-    },
-    reply: async () => assert.fail("streaming player should use a standalone message"),
-  };
-
-  await assert.rejects(
-    sendYouTubeStreamingPreview(message, {
-      originalUrl: "https://www.youtube.com/watch?v=abcdefghijk",
-      cardText: { header: "YouTube", footer: "Shared by member", buttonUrl: null },
-      durationMinutes: 42,
-    }),
-    /send failed/
-  );
-  assert.deepEqual(deleted, ["sent-1"]);
-});
-
-test('long YouTube member comments stay before the player and every output remains tracked',async t=>{
-  const add=shareStore.addOutputMessage, tracked=[];
-  shareStore.addOutputMessage=(...args)=>tracked.push(args); t.after(()=>{shareStore.addOutputMessage=add;});
-  const comment='🙂'.repeat(985)+'ok',url='https://www.youtube.com/watch?v=abcdefghijk';
-  const card=formatMediaCard({platform:'YouTube',sharedById:'123456789012345678',memberComment:comment,originalUrl:url,creator:'official'});
-  const sent=[];const message={id:'long-source',channel:{id:'room',send:async payload=>{
-    const out={id:`out-${sent.length}`,payload,channelId:'room'}; sent.push(out);return out;
-  }},suppressEmbeds:async()=>{}};
-  const ids=await sendYouTubeStreamingPreview(message,{originalUrl:url,cardText:card,durationMinutes:42});
-  const player=sent.findIndex(out=>out.payload.content===url);
-  assert.ok(player>1);
-  assert.equal(sent.slice(0,player).map(out=>out.payload.content).join(''),card.header);
-  assert.ok(sent.slice(0,player).every(out=>out.payload.content.length<=2000));
-  assert.equal(sent.at(-1).payload.components[0].components[0].data.url,url);
-  assert.doesNotMatch(sent.at(-1).payload.embeds[0].data.description,/🙂|says:/);
-  assert.deepEqual(tracked.map(row=>row[1]),ids);
-});
-
-for (const originalUrl of [
+for (const url of [
   'https://youtube.com/shorts/MyPD5ClZU8M',
   'https://www.youtube.com/watch?v=MyPD5ClZU8M',
   'https://youtu.be/MyPD5ClZU8M',
   'https://www.youtube.com/watch?v=abcdefghijk&t=600',
-]) for (const memberComment of [null, 'My comment ❤️']) test(`YouTube fallback preserves direct URL and attribution without a playback claim: ${originalUrl} ${Boolean(memberComment)}`, async () => {
-  const { extractYouTubeId, findYouTubeLinks } = require('../modules/media/youtube');
-  const { shouldKeepOriginalYouTubePreview } = require('../modules/media/youtubeDownloader');
-  assert.equal(findYouTubeLinks(originalUrl)[0], originalUrl);
-  assert.ok(extractYouTubeId(originalUrl));
-  for (const linkOnlyReason of ['long-video', 'upcoming-live', 'download-unavailable']) {
-    assert.equal(shouldKeepOriginalYouTubePreview({linkOnly:true, linkOnlyReason}), true);
-  }
-  const sent=[];
-  const cardText=formatMediaCard({platform:'YouTube',creator:'official',originalUrl,sharedById:'456',memberComment});
-  await sendYouTubeStreamingPreview({channel:{id:'room',send:async payload=>{
-    sent.push(payload);return {id:`out-${sent.length}`,channelId:'room'};
-  }},suppressEmbeds:async()=>{}},{originalUrl,cardText,trackOutputMessages:false});
-  const player=sent[1],footer=sent[2];
-  assert.equal(sent.length,3,'guidance belongs in the existing footer, never another message');
-  assert.equal(footer.embeds[0].data.description, cardText.footer+'\n\nHaving trouble playing the video here? Try watching it on YouTube.');
-  assert.equal(player.content, originalUrl, 'same URL as a direct share; no guessed watch/embed rewrite');
-  assert.equal(player.embeds, undefined, 'Discord supplies the native video preview');
-  assert.equal(player.flags, undefined, 'do not suppress the native preview or its title to clean hashtags');
-  assert.equal(player.files, undefined, 'no downloaded/reuploaded workaround');
-  assert.equal(footer.components[0].components[0].data.url, originalUrl);
-  assert.equal(footer.components[0].components[0].data.label,'View on YouTube');
-  assert.equal(footer.embeds[0].data.description.includes('Shared by <@456>'), !memberComment);
-  assert.doesNotMatch(JSON.stringify(sent), /plays through YouTube|remain full length/);
-  assert.equal(sent.filter(payload=>payload.content===originalUrl).length,1);
-  assert.deepEqual(player.allowedMentions,{parse:[]});
+]) for (const comment of [null, 'My  exact comment ❤️\nsecond line #STAY #SKZ']) {
+  test(`YouTube title-only layout, masked original link and ${comment ? 'comment' : 'single sharer'}: ${url}`, async t => {
+    const f = fixture(url, comment), tracked = [], add = shareStore.addOutputMessage;
+    shareStore.addOutputMessage = (...args) => tracked.push(args);
+    t.after(() => { shareStore.addOutputMessage = add; });
+    const ids = await sendYouTubeStreamingPreview(f.message, {originalUrl:url, cardText:f.cardText});
+    assert.equal(f.sent.length, 3, 'heading, native preview request, one title-only card');
+    const [header, player, info] = f.sent.map(row => row.payload);
+    assert.equal(header.content, `YouTube\n${comment ? `**<@456> says:** ${comment}` : 'Shared by <@456>'}`);
+    assert.equal(player.content, maskedYouTubeLink(url));
+    assert.equal(player.embeds, undefined, 'Discord supplies the original native player');
+    assert.equal(player.flags, undefined, 'never suppress native preview');
+    assert.equal(player.files, undefined, 'never replace native preview with reuploaded media');
+    assert.equal(player.components[0].components[0].data.url, url);
+    assert.equal(player.components[0].components[0].data.label, 'View on YouTube');
+    assert.deepEqual(info.embeds[0].data, {description:'Actual video title 🥹'});
+    assert.equal(info.components, undefined, 'no duplicate button on information card');
+    assert.deepEqual(ids, tracked.map(row => row[1]));
+    assert.equal((header.content.match(/<@456>/g) || []).length, 1);
+    assert.doesNotMatch(info.embeds[0].data.description, /Shared by|ORIGINAL CAPTION|Decorative|playing|YouTube\./);
+    assert.equal(f.sent.filter(row => row.payload.content === url).length, 0);
+    for (const row of f.sent) assert.deepEqual(row.payload.allowedMentions, {parse:[]});
+  });
+}
+
+test('YouTube partial-send failure cleans up the heading and native preview request', async () => {
+  const url = 'https://youtube.com/shorts/MyPD5ClZU8M', f = fixture(url), deleted = [];
+  let calls = 0;
+  f.message.channel.send = async () => {
+    if (++calls === 3) throw Error('title send failed');
+    const id = `out-${calls}`; return {id, delete:async () => deleted.push(id)};
+  };
+  await assert.rejects(sendYouTubeStreamingPreview(f.message, {originalUrl:url, cardText:f.cardText}), /title send failed/);
+  assert.deepEqual(deleted, ['out-1', 'out-2']);
+});
+
+test('intentional source deletion does not associate replacement outputs with the deleted source', async t => {
+  const f = fixture('https://youtube.com/shorts/MyPD5ClZU8M'), tracked = [], add = shareStore.addOutputMessage;
+  shareStore.addOutputMessage = (...args) => tracked.push(args);
+  t.after(() => { shareStore.addOutputMessage = add; });
+  await sendYouTubeStreamingPreview(f.message, {originalUrl:f.message.content, cardText:f.cardText, trackOutputMessages:false});
+  assert.deepEqual(tracked, []);
+});
+
+test('long YouTube member comments remain verbatim above native preview and all outputs are tracked', async t => {
+  const url = 'https://youtube.com/shorts/MyPD5ClZU8M', comment = '🙂'.repeat(1100) + '  exact\ncomment';
+  const f = fixture(url, comment), tracked = [], add = shareStore.addOutputMessage;
+  shareStore.addOutputMessage = (...args) => tracked.push(args);
+  t.after(() => { shareStore.addOutputMessage = add; });
+  const ids = await sendYouTubeStreamingPreview(f.message, {originalUrl:url, cardText:f.cardText});
+  const player = f.sent.findIndex(row => row.payload.content === maskedYouTubeLink(url));
+  assert.ok(player > 1);
+  assert.equal(f.sent.slice(0, player).map(row => row.payload.content).join(''), f.cardText.header);
+  assert.ok(f.sent.slice(0, player).every(row => row.payload.content.length <= 2000));
+  assert.equal(f.sent.at(-1).payload.embeds[0].data.description, 'Actual video title 🥹');
+  assert.deepEqual(ids, tracked.map(row => row[1]));
+});
+
+test('missing verified title omits an empty information card, preserving preview request and source button', async () => {
+  const url = 'https://youtube.com/shorts/MyPD5ClZU8M', f = fixture(url);
+  f.cardText.footer = '';
+  await sendYouTubeStreamingPreview(f.message, {originalUrl:url, cardText:f.cardText, trackOutputMessages:false});
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.sent[1].payload.content, maskedYouTubeLink(url));
+  assert.equal(f.sent[1].payload.components[0].components[0].data.url, url);
 });

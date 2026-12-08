@@ -850,11 +850,13 @@ async function uploadMedia(
         }
 
         if (isLast && structuredCard) {
-          payload.embeds = [
-            new EmbedBuilder()
-              .setColor(embedColor)
-              .setDescription(structuredCard.footer || "\u200b"),
-          ];
+          if (structuredCard.footer || !structuredCard.omitEmptyFooter) {
+            payload.embeds = [
+              new EmbedBuilder()
+                .setColor(embedColor)
+                .setDescription(structuredCard.footer || "\u200b"),
+            ];
+          }
           payload.components = structuredCard.buttonUrl
             ? [new ActionRowBuilder().addComponents(
               new ButtonBuilder()
