@@ -836,26 +836,35 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
         return;
       }
 
+      const isPhotoPost =
+        /\/photo\/\d+/i.test(normalizedUrl);
+
       let info = null;
 
-      try {
-        // Metadata is optional; cap it so a slow probe cannot consume the
-        // 20s retrieval budget before the download even starts.
-        info =
-          await runStep(
-            "metadata_probe",
-            () => getMediaInfo(normalizedUrl, { timeoutMs: 6000 }),
-            { timeoutMs: 6000 }
+      // Photo posts: do not await the optional yt-dlp metadata probe before
+      // download. On Error #489 that probe spent 4.7s and failed, and a
+      // second gallery-dl creator lookup spent about 4s, so the 10 images
+      // were ready only after the 20s cutoff and were discarded.
+      // The probe still runs for photo posts after the retrieval cutoff is
+      // cleared, so the card can keep the date and handle it already shows.
+      if (!isPhotoPost) {
+        try {
+          // Metadata is optional; cap it so a slow probe cannot consume the
+          // 20s retrieval budget before the download even starts.
+          info =
+            await runStep(
+              "metadata_probe",
+              () => getMediaInfo(normalizedUrl, { timeoutMs: 6000 }),
+              { timeoutMs: 6000 }
+            );
+        } catch {
+          console.warn(
+            "TikTok metadata unavailable. Continuing with download only."
           );
-      } catch {
-        console.warn(
-          "TikTok metadata unavailable. Continuing with download only."
-        );
+        }
       }
 
       const durationSeconds = Number(info?.duration || 0);
-      const isPhotoPost =
-        /\/photo\/\d+/i.test(normalizedUrl);
 
       // TikTok photo-mode posts can expose the soundtrack duration in
       // metadata. That duration does not make the post a long video.
@@ -898,6 +907,23 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
       }
       recordSocialSuccess(platform);
 
+      await markRetrievedOrCleanup(lifecycle, downloadResult);
+
+      if (isPhotoPost && !info) {
+        try {
+          info =
+            await runStep(
+              "metadata_probe",
+              () => getMediaInfo(normalizedUrl, { timeoutMs: 6000 }),
+              { timeoutMs: 6000 }
+            );
+        } catch {
+          console.warn(
+            "TikTok metadata unavailable. Continuing with download only."
+          );
+        }
+      }
+
       const creator =
         downloadResult.creator ||
         info?.uploader ||
@@ -909,10 +935,9 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
         mediaType: classification.label,
         creator,
         originalUrl: normalizedUrl,
-        originalDate: extractOriginalDate(info),
+        originalDate: extractOriginalDate(info) || downloadResult.originalDate,
       }, info);
 
-      await markRetrievedOrCleanup(lifecycle, downloadResult);
       await enrichCard(cardText, { platform: "tiktok", url: normalizedUrl, metadata: info, signal: lifecycle.signal });
       timing.summary("retrieved", {
         isPhotoPost,
