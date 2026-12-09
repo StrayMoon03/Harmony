@@ -274,23 +274,176 @@ async function normalizeTikTokPhotoImages(jobDir) {
  * @param {string} url
  * @param {string} jobDir
  */
-async function runGalleryDl(url, jobDir) {
+async function runGalleryDl(url, jobDir, options = {}) {
   const galleryDlPath =
     process.env.GALLERYDL_PATH || "gallery-dl";
 
+  const args = [];
+  if (options.writeMetadata) {
+    // Photo posts: keep the post metadata beside the downloaded files so
+    // the creator name can be read locally instead of a second gallery-dl
+    // network call that can push the job past the 20s retrieval cutoff.
+    args.push("--write-metadata");
+  }
+  args.push(
+    "-d",
+    jobDir,
+    url
+  );
+
   await execFileAsync(
     galleryDlPath,
-    [
-      "-d",
-      jobDir,
-      url,
-    ],
+    args,
     {
       windowsHide: true,
       maxBuffer: 20 * 1024 * 1024,
     }
   );
 }
+
+
+/**
+ * Finds gallery-dl metadata sidecars (*.json) written by --write-metadata.
+ *
+ * @param {string} dir
+ * @returns {Promise<string[]>}
+ */
+async function findGalleryMetadataFiles(dir) {
+  const entries = await fs.readdir(dir, {
+    withFileTypes: true,
+  });
+
+  let files = [];
+
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      files.push(...(await findGalleryMetadataFiles(fullPath)));
+      continue;
+    }
+
+    if (entry.name.endsWith(".json")) {
+      files.push(fullPath);
+    }
+  }
+
+  return files;
+}
+
+function findTikTokAuthorName(value, depth = 0) {
+  if (!value || depth > 8) return null;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const creator = findTikTokAuthorName(item, depth + 1);
+      if (creator) return creator;
+    }
+    return null;
+  }
+
+  if (typeof value === "object") {
+    if (value.author && typeof value.author === "object") {
+      const nickname = value.author.nickname;
+      const uniqueId = value.author.uniqueId;
+
+      if (typeof nickname === "string" && nickname.trim()) {
+        return nickname.trim();
+      }
+
+      if (typeof uniqueId === "string" && uniqueId.trim()) {
+        return uniqueId.trim();
+      }
+    }
+
+    for (const child of Object.values(value)) {
+      const creator = findTikTokAuthorName(child, depth + 1);
+      if (creator) return creator;
+    }
+  }
+
+  return null;
+}
+
+function parseTikTokDateValue(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+
+  const text = String(raw).trim();
+  if (/^\d+(\.\d+)?$/.test(text)) {
+    const timestamp = Number(text);
+    if (timestamp > 0) {
+      const milliseconds = timestamp > 1e12 ? timestamp : timestamp * 1000;
+      const parsed = new Date(milliseconds);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ][0-9:.+-Z]+)?$/.test(text)) {
+    const normalized = text.includes("T") ? text : text.replace(" ", "T");
+    const withZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(normalized)
+      ? normalized
+      : normalized + "Z";
+    const parsed = new Date(withZone);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+
+  return null;
+}
+
+function findTikTokMetadataDate(value, depth = 0) {
+  if (!value || depth > 8) return null;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findTikTokMetadataDate(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  if (typeof value === "object") {
+    const fromCreate = parseTikTokDateValue(value.createTime);
+    if (fromCreate) return fromCreate;
+    const fromDate = parseTikTokDateValue(value.date);
+    if (fromDate) return fromDate;
+
+    for (const child of Object.values(value)) {
+      const found = findTikTokMetadataDate(child, depth + 1);
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Reads creator and original date from gallery-dl metadata files saved
+ * during the photo download. Local disk only; no network.
+ *
+ * @param {string} jobDir
+ * @returns {Promise<{ creator: string|null, originalDate: Date|null }>}
+ */
+async function readTikTokGalleryMetadata(jobDir) {
+  const metadataFiles = await findGalleryMetadataFiles(jobDir);
+  let creator = null;
+  let originalDate = null;
+
+  for (const file of metadataFiles) {
+    let data;
+    try {
+      data = JSON.parse(await fs.readFile(file, "utf8"));
+    } catch {
+      continue;
+    }
+
+    if (!creator) creator = findTikTokAuthorName(data);
+    if (!originalDate) originalDate = findTikTokMetadataDate(data);
+    if (creator && originalDate) break;
+  }
+
+  return { creator, originalDate };
+}
+
 
 /**
  * Reads TikTok metadata from gallery-dl and extracts
@@ -640,6 +793,7 @@ async function downloadTikTokMedia(url, timing) {
 
   try {
     let creator = null;
+    let originalDate = null;
     let hasAudio = false;
 
     if (isTikTokPhotoPost(url)) {
@@ -649,16 +803,18 @@ async function downloadTikTokMedia(url, timing) {
 
       await runStep(
         "download.gallery_dl",
-        () => runGalleryDl(url, jobDir),
+        () => runGalleryDl(url, jobDir, { writeMetadata: true }),
         { tool: "gallery_dl" }
       );
 
-      creator =
-        await getGalleryDlCreator(url);
+      const savedMetadata =
+        await readTikTokGalleryMetadata(jobDir);
+      creator = savedMetadata.creator;
+      originalDate = savedMetadata.originalDate;
 
       if (creator) {
         console.log(
-          `TikTok creator detected: ${creator}`
+          "TikTok creator detected: " + creator
         );
       }
 
@@ -750,6 +906,7 @@ async function downloadTikTokMedia(url, timing) {
       rawDir: jobDir,
       platform: "tiktok",
       creator,
+      originalDate,
       hasAudio,
     };
   } catch (error) {
@@ -786,6 +943,7 @@ module.exports = {
   requiresTikTokStreamingFallback,
   getTikTokUploadOptions,
   isTikTokPhotoPost,
+  readTikTokGalleryMetadata,
   fileHasAudioStream,
   isYtDlpExtractionFailure,
   FORMAT_PREFER_AUDIO,
