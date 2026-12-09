@@ -137,5 +137,117 @@ class FacebookNoAttachmentDiagnosticsTests(unittest.TestCase):
         self.assertEqual(error.diagnostics, {"a": 1})
 
 
+class FacebookExactVideoRecoveryTests(unittest.TestCase):
+    VID = "1234567890123"
+
+    def _roots(self, video_id=None, target_ids=None):
+        video_id = video_id or self.VID
+        target_ids = target_ids if target_ids is not None else {"abc", self.VID}
+        route = {"__bbox": {"route": {"params": {"video_id": video_id, "video_ids": [video_id]}}}}
+        roots = []
+        facebook_browser.candidate_roots(route, target_ids, roots)
+        roots.sort(key=lambda item: (-item[0], item[1]))
+        return roots, target_ids
+
+    def _video(self, video_id, url, **extra):
+        node = {"__typename": "Video", "id": video_id, "playable_url": url}
+        node.update(extra)
+        return node
+
+    def test_recovers_only_the_exact_video_from_the_reel_page(self):
+        roots, target_ids = self._roots()
+        reel_page = {"data": {"feed": [
+            self._video("555", "https://video-a.fbcdn.net/wrong.mp4"),
+            self._video(self.VID, "https://video-a.fbcdn.net/right.mp4",
+                        browser_native_hd_url="https://video-a.fbcdn.net/right-hd.mp4",
+                        owner={"name": "Creator"}),
+        ]}}
+        opened = []
+
+        def open_page(video_id):
+            opened.append(video_id)
+            return [reel_page], "https://www.facebook.com/reel/" + video_id + "/"
+
+        attachments, creator, url, status = facebook_browser.recover_exact_video(
+            roots, target_ids, [], [], open_page
+        )
+        self.assertEqual(opened, [self.VID])
+        self.assertEqual(status, "reel-page")
+        self.assertEqual(creator, "Creator")
+        self.assertEqual(attachments, [{
+            "mediaId": self.VID,
+            "type": "video",
+            "url": "https://video-a.fbcdn.net/right-hd.mp4",
+            "order": 0,
+            "fallbackUrls": ["https://video-a.fbcdn.net/right.mp4"],
+        }])
+        self.assertIn(self.VID, url)
+
+    def test_never_returns_a_different_video_when_exact_id_has_no_urls(self):
+        roots, target_ids = self._roots()
+        page = {"data": [
+            {"__typename": "Video", "id": self.VID},
+            self._video("555", "https://video-a.fbcdn.net/wrong.mp4"),
+        ]}
+        attachments, _, _, status = facebook_browser.recover_exact_video(
+            roots, target_ids, [], [], lambda vid: ([page], "u")
+        )
+        self.assertEqual(attachments, [])
+        self.assertEqual(status, "reel-page-no-video")
+
+    def test_skips_nested_other_videos_inside_the_exact_node(self):
+        node = self._video(self.VID, "https://video-a.fbcdn.net/right.mp4", next_videos=[
+            self._video("555", "https://video-a.fbcdn.net/wrong.mp4"),
+        ])
+        attachments, _ = facebook_browser.collect_exact_video([node], self.VID)
+        self.assertEqual(attachments[0]["url"], "https://video-a.fbcdn.net/right.mp4")
+        self.assertNotIn("fallbackUrls", attachments[0])
+
+    def test_ignores_non_cdn_urls(self):
+        node = self._video(self.VID, "https://evil.example/right.mp4")
+        self.assertEqual(facebook_browser.collect_exact_video([node], self.VID), ([], None))
+
+    def test_requires_route_video_id_to_be_a_verified_target(self):
+        roots, target_ids = self._roots(target_ids={"abc"})
+        # The route does not match any target, so there are no candidates;
+        # force a candidate that carries an unverified video id.
+        roots = [(140, 10, {"video_id": "999999999", "post_id": "abc"})]
+        called = []
+        attachments, _, _, status = facebook_browser.recover_exact_video(
+            roots, {"abc"}, [], [], lambda vid: called.append(vid)
+        )
+        self.assertEqual((attachments, status, called), ([], "no-verified-video-id", []))
+
+    def test_uses_same_page_payload_without_opening_another_page(self):
+        roots, target_ids = self._roots()
+        payload = {"data": {"node": self._video(self.VID, "https://video-a.fbcdn.net/right.mp4")}}
+
+        def fail(_):
+            raise AssertionError("should not open another page")
+
+        attachments, _, url, status = facebook_browser.recover_exact_video(
+            roots, target_ids, [payload], [], fail
+        )
+        self.assertEqual(status, "same-page")
+        self.assertIsNone(url)
+        self.assertEqual(attachments[0]["mediaId"], self.VID)
+
+    def test_reports_reel_page_failure_reasons_without_details(self):
+        roots, target_ids = self._roots()
+
+        def identity_mismatch(_):
+            raise RuntimeError("identity")
+
+        def timeout(_):
+            raise TimeoutError("https://secret.example/?token=abc")
+
+        self.assertEqual(
+            facebook_browser.recover_exact_video(roots, target_ids, [], [], identity_mismatch)[3],
+            "reel-page-failed:identity",
+        )
+        status = facebook_browser.recover_exact_video(roots, target_ids, [], [], timeout)[3]
+        self.assertEqual(status, "reel-page-failed:TimeoutError")
+
+
 if __name__ == "__main__":
     unittest.main()
