@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { classifyAuthenticatedProviderFailure } = require("../../services/socialAuthEvidence");
+const { createInstagramLinkSessionBudget } = require("./instagramSessionCap");
 
 const execFileAsync = promisify(execFile);
 
@@ -78,6 +79,14 @@ function probeFile(filePath) {
 function isInstagramReelUrl(url) {
   try {
     return /^\/(?:[A-Za-z0-9._]+\/)?reels?\/[A-Za-z0-9_-]+\/?$/.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isInstagramPostUrl(url) {
+  try {
+    return /^\/(?:[A-Za-z0-9._]+\/)?p\/[A-Za-z0-9_-]+\/?$/.test(new URL(url).pathname);
   } catch {
     return false;
   }
@@ -224,6 +233,8 @@ async function downloadMedia(url, options = {}) {
   const errors = [];
   let authFailure = null;
   const isReel = isInstagramReelUrl(url);
+  const isPost = isInstagramPostUrl(url);
+  const sessionBudget = options.instagramSessionBudget || createInstagramLinkSessionBudget();
   let silentVideoFallback = null;
   const withAuthFailure = (result) => ({
     ...result,
@@ -231,9 +242,9 @@ async function downloadMedia(url, options = {}) {
     ...(authFailure ? { socialAuthFailureKind: authFailure.kind, socialAuthFailureCategory: authFailure.category } : {}),
   });
   let ytDlpAttempts;
+  const runAttempts = options.runInstagramYtDlpAttempts || runInstagramYtDlpAttempts;
   try {
-    const runAttempts = options.runInstagramYtDlpAttempts || runInstagramYtDlpAttempts;
-    ytDlpAttempts = await runAttempts(url, jobDir, { signal });
+    ytDlpAttempts = await runAttempts(url, jobDir, { signal, sessionBudget, attemptOrder: [false] });
   } catch (error) {
     await fs.rm(jobDir, { recursive: true, force: true });
     throw error;
@@ -255,61 +266,122 @@ async function downloadMedia(url, options = {}) {
   // gallery-dl: public pass first, then (only if the earlier steps did not
   // already produce a usable result) one pass with Harmony's session.
   const getGallery = options.downloadWithGalleryDl || downloadWithGalleryDl;
-  const galleryPasses = (await instagramCookiesAvailable()) ? [false, true] : [false];
-  let galleryRan = false;
-  for (const useCookies of galleryPasses) {
-    try {
-      if (galleryRan || ytDlpAttempts.result || ytDlpAttempts.failures.length) await pauseInstagramRetry(signal);
-      galleryRan = true;
-      console.log(`Instagram falling back to gallery-dl for the exact post${useCookies ? " (with session)" : ""}.`);
-      const galleryDir = path.join(jobDir, useCookies ? "gallery-dl-cookie" : "gallery-dl");
-      await fs.mkdir(galleryDir, { recursive: true });
-      const result = await getGallery(url, galleryDir, { signal, useCookies });
-      const hasVideo = result.files?.some((file) => file.isVideo);
-      if (!isReel || (hasVideo && result.hasAudio !== false)) {
-        return withAuthFailure(result);
+  const runGalleryStage = async () => {
+    const galleryPasses = (await instagramCookiesAvailable()) ? [false, true] : [false];
+    let galleryRan = false;
+    for (const useCookies of galleryPasses) {
+      try {
+        if (useCookies && !(await sessionBudget.allow("gallery-dl"))) continue;
+        if (galleryRan || ytDlpAttempts.result || ytDlpAttempts.failures.length) await pauseInstagramRetry(signal);
+        galleryRan = true;
+        console.log(`Instagram falling back to gallery-dl for the exact post${useCookies ? " (with session)" : ""}.`);
+        const galleryDir = path.join(jobDir, useCookies ? "gallery-dl-cookie" : "gallery-dl");
+        await fs.mkdir(galleryDir, { recursive: true });
+        const result = await getGallery(url, galleryDir, { signal, useCookies });
+        const hasVideo = result.files?.some((file) => file.isVideo);
+        if (!isReel || (hasVideo && result.hasAudio !== false)) {
+          return withAuthFailure(result);
+        }
+        if (hasVideo) silentVideoFallback ||= result;
+      } catch (galleryError) {
+        if (signal?.aborted) {
+          await fs.rm(jobDir, { recursive: true, force: true });
+          throw signal.reason || galleryError;
+        }
+        errors.push(galleryError);
+        // Only a failure of the logged-in pass says anything about the session.
+        if (useCookies) {
+          authFailure ||= classifyAuthenticatedProviderFailure(galleryError, { authenticatedRequest: true });
+        }
       }
-      if (hasVideo) silentVideoFallback ||= result;
-    } catch (galleryError) {
+    }
+    return null;
+  };
+
+  let browserRan = false;
+  const runBrowserStage = async () => {
+    if (browserRan) return null;
+    browserRan = true;
+    try {
+      await pauseInstagramRetry(signal);
+      const browserDir = path.join(jobDir, "browser");
+      await fs.mkdir(browserDir, { recursive: true });
+      const getReel = options.downloadInstagramReel || require("./instagramReelFallback").downloadInstagramReel;
+      const getPhotos = options.downloadInstagramPhotos || require("./instagramPhotoFallback").downloadInstagramPhotos;
+      const browserOptions = { signal, sessionBudget };
+      const result = isReel
+        ? await getReel(url, browserDir, browserOptions)
+        : await getPhotos(url, browserDir, browserOptions);
+      const browserResult = { files: result.files.map(probeFile), hasAudio: result.hasAudio, creator: result.creator, platform: "instagram" };
+      if (!isReel || (browserResult.files.some((file) => file.isVideo) && browserResult.hasAudio !== false)) {
+        return withAuthFailure(browserResult);
+      }
+      if (browserResult.files.some((file) => file.isVideo)) silentVideoFallback ||= browserResult;
+    } catch (browserError) {
       if (signal?.aborted) {
         await fs.rm(jobDir, { recursive: true, force: true });
-        throw signal.reason || galleryError;
+        throw signal.reason || browserError;
       }
-      errors.push(galleryError);
-      // Only a failure of the logged-in pass says anything about the session.
-      if (useCookies) {
-        authFailure ||= classifyAuthenticatedProviderFailure(galleryError, { authenticatedRequest: true });
+      errors.push(browserError);
+      if (["session", "owner"].includes(browserError?.socialAuthFailureKind)) {
+        authFailure ||= {
+          kind: browserError.socialAuthFailureKind,
+          category: browserError.socialAuthFailureCategory,
+        };
       }
     }
+    return null;
+  };
+
+  // /p/ posts: the photo browser runs right after the public yt-dlp attempt.
+  // yt-dlp did not succeed on any /p/ link in the Nov 25 - Dec 2 logs.
+  if (isPost) {
+    const early = await runBrowserStage();
+    if (early) return early;
   }
 
-  try {
-    await pauseInstagramRetry(signal);
-    const browserDir = path.join(jobDir, "browser");
-    await fs.mkdir(browserDir, { recursive: true });
-    const getReel = options.downloadInstagramReel || require("./instagramReelFallback").downloadInstagramReel;
-    const getPhotos = options.downloadInstagramPhotos || require("./instagramPhotoFallback").downloadInstagramPhotos;
-    const result = isReel
-      ? await getReel(url, browserDir, { signal })
-      : await getPhotos(url, browserDir, { signal });
-    const browserResult = { files: result.files.map(probeFile), hasAudio: result.hasAudio, creator: result.creator, platform: "instagram" };
-    if (!isReel || (browserResult.files.some((file) => file.isVideo) && browserResult.hasAudio !== false)) {
-      return withAuthFailure(browserResult);
+  // yt-dlp with Harmony's session. Reached only when public yt-dlp failed or
+  // (for reels) returned a video without audio, because a usable public
+  // result already returned above.
+  {
+    let sessionYt;
+    try {
+      sessionYt = await runAttempts(url, jobDir, { signal, sessionBudget, attemptOrder: [true] });
+    } catch (error) {
+      if (signal?.aborted) {
+        await fs.rm(jobDir, { recursive: true, force: true });
+        throw signal.reason || error;
+      }
+      sessionYt = { result: null, failures: [{ error, useCookies: true }] };
     }
-    if (browserResult.files.some((file) => file.isVideo)) silentVideoFallback ||= browserResult;
-  } catch (browserError) {
-    if (signal?.aborted) {
-      await fs.rm(jobDir, { recursive: true, force: true });
-      throw signal.reason || browserError;
+    for (const attempt of sessionYt.failures || []) {
+      errors.push(attempt.error);
+      if (attempt.useCookies) {
+        authFailure ||= classifyAuthenticatedProviderFailure(attempt.error, { authenticatedRequest: true });
+      }
     }
-    errors.push(browserError);
-    if (["session", "owner"].includes(browserError?.socialAuthFailureKind)) {
-      authFailure ||= {
-        kind: browserError.socialAuthFailureKind,
-        category: browserError.socialAuthFailureCategory,
-      };
+    if (sessionYt.result) {
+      const hasVideo = sessionYt.result.files?.some((file) => file.isVideo);
+      if (!isReel || (hasVideo && sessionYt.result.hasAudio !== false)) {
+        return withAuthFailure(sessionYt.result);
+      }
+      if (hasVideo) silentVideoFallback ||= sessionYt.result;
     }
+    ytDlpAttempts = {
+      ...ytDlpAttempts,
+      failures: [...ytDlpAttempts.failures, ...(sessionYt.failures || [])],
+    };
   }
+
+  if (!isPost) {
+    const browser = await runBrowserStage();
+    if (browser) return browser;
+  }
+
+  // gallery-dl runs last: its public pass did not succeed on any link in the
+  // Nov 25 - Dec 2 logs, so it no longer delays the browser fallback.
+  const gallery = await runGalleryStage();
+  if (gallery) return gallery;
 
   if (silentVideoFallback) return withAuthFailure(silentVideoFallback);
   await fs.rm(jobDir, { recursive: true, force: true });
@@ -345,6 +417,9 @@ async function runInstagramYtDlpAttempts(url, jobDir, options = {}) {
   const failures = [];
   let bestResult = null;
   let cookieAttempted = false;
+  // One budget per link, shared by yt-dlp, gallery-dl and the browser so a
+  // link that falls back to the login counts once across all of them.
+  const sessionBudget = options.sessionBudget || createInstagramLinkSessionBudget();
 
   // Every Instagram URL (reels included) is tried without Harmony's login
   // first. The session is only used when the public attempt fails or yields a
@@ -352,13 +427,16 @@ async function runInstagramYtDlpAttempts(url, jobDir, options = {}) {
   // and the account is exposed as little as possible. Keep attempts isolated
   // so a failed second attempt cannot delete a usable first result.
   let attemptIndex = 0;
-  const attemptOrder = [false, true];
+  const attemptOrder = options.attemptOrder || [false, true];
   for (const useCookies of attemptOrder) {
     let attemptDir = path.join(jobDir, useCookies ? "yt-dlp-cookie" : "yt-dlp-public");
     if (useCookies) {
       try {
         await fs.access(cookiePath);
       } catch {
+        continue;
+      }
+      if (!(await sessionBudget.allow("yt-dlp"))) {
         continue;
       }
       cookieAttempted = true;
@@ -491,6 +569,15 @@ async function runInstagramYtDlp(url, outputTemplate, format, options = {}) {
   }
 }
 
+/**
+ * True when yt-dlp listed at least one format and none of them carries audio.
+ * An empty or unknown list is not treated as "no audio".
+ */
+function instagramFormatsReportNoAudio(formats) {
+  if (!Array.isArray(formats) || formats.length === 0) return false;
+  return formats.every((format) => String(format?.audio || "").toLowerCase() === "none");
+}
+
 function logInstagramFormatList(stage, formats) {
   console.warn(`Instagram ${stage} produced video without verified audio; available formats: ${JSON.stringify(sanitizeInstagramFormats(formats))}`);
 }
@@ -545,7 +632,10 @@ async function downloadWithYtDlp(url, jobDir, options = {}) {
   const video = files.find((file) => file.isVideo);
   const checkAudio = options.hasAudioStream || hasAudioStream;
   let audioRecovered = !video || (await checkAudio(video.path));
-  if (video && !audioRecovered) {
+  if (video && !audioRecovered && instagramFormatsReportNoAudio(initialFormats)) {
+    logInstagramFormatList("initial yt-dlp attempt", initialFormats);
+    console.warn("Instagram yt-dlp reported no audio format; skipping the separate-stream audio retry.");
+  } else if (video && !audioRecovered) {
     logInstagramFormatList("initial yt-dlp attempt", initialFormats);
     await pauseInstagramRetry(options.signal);
     console.warn(

@@ -5,7 +5,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { downloadMedia, downloadWithYtDlp, downloadWithGalleryDl, parseInstagramYtDlpOutput } = require("../src/modules/media/downloader");
 
-async function runSilentRetryScenario(retryBehavior) {
+const NO_AUDIO_FORMATS = [{ format_id: "video-only", ext: "mp4", height: 720, vcodec: "h264", acodec: "none" }];
+// yt-dlp lists an audio format, but the downloaded file turned out silent, so
+// the separate-stream retry still runs.
+const AUDIO_LISTED_FORMATS = [
+  { format_id: "video-only", ext: "mp4", height: 720, vcodec: "h264", acodec: "none" },
+  { format_id: "audio-only", ext: "m4a", vcodec: "none", acodec: "mp4a" },
+];
+
+async function runSilentRetryScenario(retryBehavior, formats = AUDIO_LISTED_FORMATS) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "harmony-instagram-ytdlp-"));
   const calls = [];
   const execute = async (_binary, args) => {
@@ -15,7 +23,7 @@ async function runSilentRetryScenario(retryBehavior) {
     const output = template.replace("%(id)s", "EXACT").replace("%(ext)s", "mp4");
     await fs.writeFile(output, Buffer.alloc(2048));
     return {
-      stdout: `HARMONY_FORMATS:${JSON.stringify([{ format_id: calls.length === 1 ? "video-only" : "retry-video", ext: "mp4", height: 720, vcodec: "h264", acodec: "none", url: "SIGNED_URL_MUST_NOT_BE_LOGGED" }])}\nHARMONY_FILE:${output}\n`,
+      stdout: `HARMONY_FORMATS:${JSON.stringify(formats.map((format) => ({ ...format, url: "SIGNED_URL_MUST_NOT_BE_LOGGED" })))}\nHARMONY_FILE:${output}\n`,
     };
   };
 
@@ -27,13 +35,15 @@ async function runSilentRetryScenario(retryBehavior) {
     });
     assert.equal(result.files.length, 1);
     assert.equal(result.files[0].isVideo, true);
-    assert.equal(calls.length, 2);
+    if (formats.some((format) => format.acodec && format.acodec !== "none") || formats.length === 0) {
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1][calls[1].indexOf("-f") + 1], "bv+ba/b[acodec!=none]");
+    }
     for (const args of calls) {
       assert.ok(args.includes("--force-ipv4"));
       assert.equal(args.at(-1), "https://www.instagram.com/reel/EXACT/");
     }
     assert.equal(calls[0][calls[0].indexOf("-f") + 1], "bv+ba/b");
-    assert.equal(calls[1][calls[1].indexOf("-f") + 1], "bv+ba/b[acodec!=none]");
     assert.ok(calls.every((args) => args.includes("--merge-output-format")));
     assert.ok(calls.every((args) => args.includes("--keep-video")));
     return { result, dir, calls };
@@ -62,7 +72,7 @@ test("Instagram /p/ posts keep the original video when a silent audio retry fail
     if (calls.length === 1) {
       await fs.writeFile(original, Buffer.alloc(2048));
       return {
-        stdout: `HARMONY_FORMATS:${JSON.stringify([{ format_id: "video-only", ext: "mp4", height: 720, vcodec: "h264", acodec: "none" }])}\nHARMONY_FILE:${original}\n`,
+        stdout: `HARMONY_FORMATS:${JSON.stringify(AUDIO_LISTED_FORMATS)}\nHARMONY_FILE:${original}\n`,
       };
     }
     throw new Error("simulated merge failure");
@@ -176,9 +186,11 @@ test("Instagram uses gallery-dl video when yt-dlp has no usable video", async ()
     },
   });
   try {
-    assert.deepEqual(order, ["yt-dlp", "gallery-dl", "browser"]);
+    assert.deepEqual(order, ["yt-dlp", "yt-dlp", "browser", "gallery-dl"]);
     assert.equal(result.hasAudio, false);
-    assert.equal(result.files[0].path, "gallery-silent.mp4");
+    // The browser now runs before gallery-dl, so its silent copy is the first
+    // verified silent video kept as the fallback.
+    assert.equal(result.files[0].path, "browser-silent.mp4");
   } finally {
     await fs.rm(result.rawDir, { recursive: true, force: true });
   }
@@ -210,7 +222,7 @@ test("Instagram proceeds from silent yt-dlp and gallery results to exact browser
     },
   });
   try {
-    assert.deepEqual(order, ["yt-dlp", "gallery-dl", "browser"]);
+    assert.deepEqual(order, ["yt-dlp", "yt-dlp", "browser"]);
     assert.equal(result.hasAudio, true);
     assert.equal(result.files[0].path, "browser.mp4");
   } finally {
@@ -235,7 +247,7 @@ test("Instagram returns the first verified silent video only after all audio rec
     },
   });
   try {
-    assert.deepEqual(order, ["yt-dlp", "gallery-dl", "browser"]);
+    assert.deepEqual(order, ["yt-dlp", "yt-dlp", "browser", "gallery-dl"]);
     assert.equal(result.hasAudio, false);
     assert.equal(result.files[0].path, "yt.mp4");
   } finally {
@@ -297,4 +309,24 @@ test("Instagram reel rate limits alone do not become cookie auth failures", asyn
       throw error;
     }
   }, /exhausted its safe download methods/);
+});
+
+test("Instagram skips the separate-stream audio retry when yt-dlp lists no audio format", async () => {
+  const { result, dir, calls } = await runSilentRetryScenario("fail", NO_AUDIO_FORMATS);
+  try {
+    assert.equal(calls.length, 1);
+    assert.match(result.files[0].path, /harmony-EXACT\.mp4$/);
+    assert.equal(result.hasAudio, false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Instagram still runs the audio retry when yt-dlp lists no formats at all", async () => {
+  const { dir, calls } = await runSilentRetryScenario("fail", []);
+  try {
+    assert.equal(calls.length, 2);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

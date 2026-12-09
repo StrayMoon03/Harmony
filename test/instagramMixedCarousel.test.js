@@ -30,7 +30,7 @@ test("gallery-dl keeps mixed Instagram photo and video files in order", async ()
   }
 });
 
-test("Instagram /p/ posts return mixed gallery-dl media without using the browser fallback", async () => {
+test("Instagram /p/ posts still return mixed gallery-dl media when the earlier photo browser fails", async () => {
   const order = [];
   const files = [
     { path: "01.jpg", isImage: true, isVideo: false },
@@ -48,11 +48,14 @@ test("Instagram /p/ posts return mixed gallery-dl media without using the browse
     },
     downloadInstagramPhotos: async () => {
       order.push("browser");
-      throw new Error("browser fallback should not run when gallery-dl returns mixed media");
+      throw new Error("photo browser failed");
     },
   });
   try {
-    assert.deepEqual(order, ["yt-dlp", "gallery-dl"]);
+    // /p/ order: public yt-dlp, photo browser, session yt-dlp, gallery-dl.
+    // The mocked yt-dlp stage does not look at attemptOrder, so it is recorded
+    // once for each of the two passes.
+    assert.deepEqual(order, ["yt-dlp", "browser", "yt-dlp", "gallery-dl"]);
     assert.deepEqual(result.files, files);
     assert.equal(result.hasAudio, true);
   } finally {
@@ -60,7 +63,7 @@ test("Instagram /p/ posts return mixed gallery-dl media without using the browse
   }
 });
 
-test("Instagram /p/ posts accept mixed browser fallback media after gallery-dl fails", async () => {
+test("Instagram /p/ posts accept mixed browser fallback media right after public yt-dlp fails", async () => {
   const order = [];
   const result = await downloadMedia(MIXED_POST, {
     runInstagramYtDlpAttempts: async () => {
@@ -84,7 +87,7 @@ test("Instagram /p/ posts accept mixed browser fallback media after gallery-dl f
     },
   });
   try {
-    assert.deepEqual(order, ["yt-dlp", "gallery-dl", "browser"]);
+    assert.deepEqual(order, ["yt-dlp", "browser"]);
     assert.equal(result.creator, "example");
     assert.deepEqual(result.files.map((file) => [path.basename(file.path), file.isImage, file.isVideo]), [
       ["instagram-media-000.jpg", true, false],
