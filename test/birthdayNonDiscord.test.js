@@ -173,3 +173,56 @@ test("non-member announcement copy uses the neutral preset regardless of the per
     assert.doesNotMatch(embed.data.description, /calm, delightfully unpredictable|one full day of doing things your way/);
   }
 });
+
+test("Welcome Pass preferred name and single bias produce ready-to-send birthday wishes for all eight members", async () => {
+  const { linkWelcomePassCode } = require("../src/stores/welcomePassStore");
+  const { sendMemberBirthdayNow } = require("../src/services/birthdayService");
+  const { INDIVIDUAL_BIASES } = require("../src/services/memberBiases");
+  const guildId = `birthday-automatic-${Date.now()}`;
+  birthdayStore.saveBirthdaySettings({ guildId, channelId: "birthday-channel", roleId: null, timezone: "UTC", announcementHour: 9, weeklyDay: 0 });
+  const sent = [];
+  const channel = { isTextBased: () => true, send: async (payload) => { sent.push(payload); return { id: `post-${sent.length}` }; } };
+  const guild = {
+    id: guildId,
+    channels: { cache: new Map([["birthday-channel", channel]]) },
+    members: { fetch: async (id) => ({ id, displayName: "Different Discord Name" }) },
+  };
+  for (const [index, bias] of INDIVIDUAL_BIASES.entries()) {
+    const code = `YS-BDAY000${index}`;
+    const userId = `automatic-member-${index}`;
+    const name = `Preferred Name ${index}`;
+    birthdayStore.saveWelcomePassBirthdayProfile({ code, celebrationEnabled: true, birthdayMmdd: "12-03", birthdayName: name, discordUsername: `discord-${index}`, timezone: "America/New_York", biases: [bias] });
+    assert.equal(linkWelcomePassCode({ code, guildId, userId }).ok, true);
+    assert.equal(birthdayStore.attachWelcomePassBirthdayProfile(code), true);
+    const profile = birthdayStore.getBirthdayProfile(guildId, userId);
+    assert.equal(profile.custom_message, null);
+    const preview = buildBirthdayEmbed(profile, 2026, true, "Different Discord Name").data;
+    assert.equal(preview.title, `🎂 Happy Birthday, ${name}!`);
+    assert.ok(preview.description.includes(`Happy birthday, ${name}!`));
+    assert.ok(preview.description.includes(`favorite ${bias} pictures, clips, or moments`));
+    assert.doesNotMatch(preview.description, /fan-made birthday note|inspired by|Different Discord Name/);
+    await sendMemberBirthdayNow(guild, userId, "birthday-channel");
+    const live = sent.at(-1).embeds[0].data;
+    assert.equal(live.title, preview.title);
+    assert.equal(live.description, preview.description.replace(`Preview for <@${userId}>`, `Today belongs to <@${userId}>!`));
+    assert.match(live.description, /With birthday love from Harmony ❤️🖤/);
+  }
+  assert.equal(sent.length, 8);
+});
+
+test("OT8, undecided, empty, and older multiple selections use the same general birthday wish", () => {
+  const profile = { user_id: "generic-member", birthday_name: "Alex", birthday_mmdd: "12-03" };
+  const ot8 = buildBirthdayEmbed({ ...profile, bias: "OT8" }, 2026).data.description;
+  for (const fields of [{ bias: "Still deciding" }, { bias: null }, { biases_json: "[]" }, { biases_json: '["Han","Hyunjin"]' }]) {
+    const description = buildBirthdayEmbed({ ...profile, ...fields }, 2026).data.description;
+    assert.equal(description, ot8);
+    assert.match(description, /Any of the eight are welcome/);
+    assert.doesNotMatch(description, /Still deciding|under investigation|bias decision|no bias/);
+  }
+});
+
+test("existing explicit custom birthday messages remain optional overrides with automatic sharing prompts", () => {
+  const embed = buildBirthdayEmbed({ user_id: "custom-member", birthday_name: "Alex", birthday_mmdd: "12-03", bias: "Hyunjin", custom_message: "A saved custom wish" }, 2026).data;
+  assert.match(embed.description, /A saved custom wish/);
+  assert.match(embed.description, /favorite Hyunjin pictures, clips, or moments/);
+});
