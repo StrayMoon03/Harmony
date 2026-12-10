@@ -10,7 +10,7 @@ function parsePage(html,url){
   const title=block.find('h1,h2,h3,.title,.tit').first().text().trim()||$('h1').first().text().trim(),summary=plainText(block.html());
   if(!title||!summary||!/Stray\s*Kids|ストレイキッズ|스트레이\s*키즈|SKZ/i.test(title+' '+summary))return null;
   const links=contentLinks(block.html(),url),detail=links.find(l=>policyFor(l)&&l!==url),id=block.attr('data-event-id')||detail||(!records.length?url:null);if(!id)return null;
-  return {id,url:records.length?detail||url:url,aliases:[],title,summary,publishedAt:null,metadata:{...timingContent(block.html()),links,sourceTimezone:policyFor(url)?.timezone||null,bodyHash:contentDigest(summary),evidenceUrl:url}};
+  return {id,url:records.length?detail||url:url,aliases:[],title,summary,publishedAt:null,metadata:{...timingContent(block.html()),links,sourceTimezone:/^https:\/\/(?:www\.)?(?:mjtv\.jp|m-on\.jp|wowow\.co\.jp|fujitv\.co\.jp|tbs\.co\.jp|mnetjp\.com)\//.test(url)?policyFor(url)?.timezone||null:null,bodyHash:contentDigest(summary),evidenceUrl:url}};
  }).filter(Boolean);
 }
 async function fetchItems({source,fetchImpl,budget}){
