@@ -51,7 +51,7 @@ function contentIdentity(source = {}) {
   return { isContent: isContent && !releaseSubject, videoSubject: Boolean(titleGenre || videoTitle), label: releaseSubject ? null : label, body };
 }
 function contentLabel(discovery, source) {
-  return contentIdentity(source).label || (discovery.category === 'New Content' ? 'Other Video / Unclassified Content' :
+  return (discovery.category==='Appearance' && hasScheduledTiming(source)?'Television / Broadcast':null) || contentIdentity(source).label || (discovery.category === 'New Content' ? 'Other Video / Unclassified Content' :
     discovery.category === 'Announcement' ? 'Official Announcement' : discovery.category || 'Unknown');
 }
 function relevantTiming(source, entries) {
