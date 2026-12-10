@@ -51,7 +51,7 @@ async function requestText(value, { fetchImpl = globalThis.fetch, headers = {}, 
   let url = value;
   for (let redirects = 0; redirects <= 4; redirects++) {
     const parsed = new URL(url);
-    if (parsed.protocol !== "https:" || !ALLOWED_HOSTS.has(parsed.hostname) || parsed.username || parsed.password) {
+    if (parsed.protocol !== "https:" || (!ALLOWED_HOSTS.has(parsed.hostname) && !require("./policy").policyFor(url)) || parsed.port || parsed.username || parsed.password) {
       throw new Error("blocked_source_destination");
     }
     if (budget && (budget.remaining <= 0 || Date.now() >= budget.deadline)) throw new Error("source_budget_exhausted");
