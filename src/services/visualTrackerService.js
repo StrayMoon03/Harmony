@@ -10,7 +10,7 @@ const { extractSourceTiming, easternFor, isEventStart } = require('./radarAction
 const { relevantTiming } = require('./radarContent');
 const { eligibility, operatingDay } = require('./radarInboxEligibility');
 const { primarySource } = require('./radarPresentation');
-const NAMES = { 'sony-info': 'Sony Music Japan', 'youtube-uploads': 'Official Stray Kids YouTube', 'jype-notice': 'JYPE Notice' };
+const NAMES = { 'sony-info': 'Sony Music Japan', 'youtube-uploads': 'Official Stray Kids YouTube', 'jype-notice':'JYPE Notice','jype-schedule':'JYPE Schedule','sony-media':'Sony Music Japan Media' };
 const LABEL = 'Stray Kids Calendar — Youtiful STAY Discord';
 function config(env = process.env, {preflight=false}={}) {
   if (env.HARMONY_VISUAL_TRACKER_ENABLED !== 'true' && !(preflight && env.HARMONY_VISUAL_TRACKER_PREFLIGHT_ENABLED==='true')) return null;
@@ -21,9 +21,13 @@ function config(env = process.env, {preflight=false}={}) {
   if (!c.secret || c.secret.length < 32 || !c.uid || !c.key || ![c.context, c.actor, ...(preflight?[]:[c.channel])].every(x => /^\d{17,20}$/.test(x || ''))) throw new Error('visual_tracker_configuration_incomplete');
   if(!['production','test'].includes(c.environment)) throw new Error('invalid_environment');
   protocol.endpoint(c.url);
+  if(!hubUrl(env))throw Error('visual_tracker_hub_url_required');
   if (createPrivateKey(c.key).asymmetricKeyType !== 'ed25519') throw new Error('invalid_signing_key');
   return c;
 }
+function hubManaged(guild,env=process.env){return env.HARMONY_VISUAL_TRACKER_ENABLED==='true' && env.HARMONY_TRACKER_CONTEXT_GUILD_ID===guild;}
+function hubUrl(env=process.env){try{return protocol.endpoint(env.HARMONY_VISUAL_TRACKER_HUB_URL).href;}catch{return null;}}
+function requireHubReview(guild,env=process.env){if(hubManaged(guild,env))throw Error('Review and approve this Radar event in the Event Hub. Discord approval is unavailable for Hub-managed discoveries.');}
 function videoIdentity(source) {
   if(!source) return null;
   const {extractYouTubeId}=require('../modules/media/youtube');
@@ -55,7 +59,8 @@ function proposal(discovery, sources) {
     members: JSON.parse(discovery.members || '[]'), calendarEligible: Boolean(timing.date && scheduled),
     eastern: timing.time && timing.timezone ? easternFor(timing.date, timing.time, timing.timezone) : null,
     timingCandidates: entries.slice(0,12).map(e=>({...e,evidence:e.evidence.slice(0,300),evidenceTruncated:e.evidence.length>300})), timingCandidatesTruncated:entries.length>12, verification: 'Needs Verification', watchPartySuitability: 'Needs Verification',
-    evidence: sources.slice(0,20).map(s => ({ provider: s.provider, authority:s.authority, contentHash:s.content_hash, itemId: s.item_id, url: s.canonical_url, title: String(s.title || '').slice(0,200),sourceTitleTruncated:String(s.title || '').length>200,publishedAt: s.published_at, sourceText:String(s.summary || '').slice(0,500), sourceTextTruncated:String(s.summary || '').length>500 })) };
+    evidence: sources.slice(0,20).flatMap(s=>{let meta;try{meta=typeof s.metadata==='string'?JSON.parse(s.metadata):s.metadata||{};}catch{meta={};}
+      const linked=(meta.linkedEvidence||[]).slice(0,4).map(e=>({provider:s.provider,authority:s.authority,url:e.url,parentUrl:e.parent,depth:e.depth,title:String(e.title||'').slice(0,200),sourceText:String(e.text||'').slice(0,1000),sourceTextTruncated:String(e.text||'').length>1000}));return [{ provider: s.provider, authority:s.authority, contentHash:s.content_hash, itemId: s.item_id, url: s.canonical_url, title: String(s.title || '').slice(0,200),sourceTitleTruncated:String(s.title || '').length>200,publishedAt: s.published_at, sourceText:String(s.summary || '').slice(0,500), sourceTextTruncated:String(s.summary || '').length>500 },...linked];}).slice(0,40) };
 }
 function calendarLink(d) {
   let id;try{const handoff=JSON.parse(d.handoff_result || 'null');if(handoff?.kind==='event')id=handoff.record?.id;}catch{}
@@ -218,4 +223,4 @@ function status(guild) {
   const states=rows.slice(0,100).map(r=>JSON.parse(r.cursor_json));
   return `Visual Tracker: ${process.env.HARMONY_VISUAL_TRACKER_ENABLED==='true'?'enabled':'disabled'} · ${states.filter(s=>s.delivered).length} acknowledged · ${states.filter(s=>s.error).length} delivery failures${rows.length>100?' (first 100)':''}`;
 }
-module.exports = { config, proposal, exportRadar, suppressDiscord, destination, approve, handler, status, startPreflight, currentHash, LABEL };
+module.exports = { hubManaged, hubUrl, requireHubReview, config, proposal, exportRadar, suppressDiscord, destination, approve, handler, status, startPreflight, currentHash, LABEL };
