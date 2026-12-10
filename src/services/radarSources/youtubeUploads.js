@@ -54,7 +54,7 @@ async function fetchItems({ source, since, fetchImpl, budget }) {
     items: entries.filter((item) => !item.publishedAt || item.publishedAt >= since || item.updatedAt >= since),
     etag: result.etag, lastModified: result.lastModified,
     cursor: entries[0]?.id || source.cursor,
-    limitation: coverage ? null : "YouTube feed history does not establish full requested coverage. No API catch-up is enabled.",
+    limitation: [coverage?null:"YouTube feed history does not establish full requested coverage. No API catch-up is enabled.",...new Set(entries.map(i=>i.metadata.scheduleLimitation).filter(Boolean))].filter(Boolean).join(' ') || null,
   };
 }
 module.exports = {
