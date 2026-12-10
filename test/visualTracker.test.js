@@ -112,16 +112,23 @@ test('source changes and wrong principal cannot publish a stale approval',async(
  const f=fixture(),before=count();await assert.rejects(approve(f.client,JSON.stringify({...f.body,discovery_id:'web-stale',radarGuildId:f.context,radarDiscoveryId:f.d.id,sourceHash:'0'.repeat(64)}),f.config),/updated/);
  await assert.rejects(approve(f.client,JSON.stringify({...f.body,ownerUid:'other'}),f.config),/invalid/);assert.equal(count(),before);
 });
-test('cross-repository HTTP workflow: Radar → tracker → one owner approval → correct calendar → signed status', {skip:!process.env.TRACKER_TEST_SOURCE_DIR},async t=>{
+for(const mode of ['video','sony-linked']) test('cross-repository HTTP workflow ('+mode+'): Radar → tracker → owner edits/approves → fake calendar → signed status', {skip:!process.env.TRACKER_TEST_SOURCE_DIR},async t=>{
  const {pathToFileURL}=require('node:url');const root=process.env.TRACKER_TEST_SOURCE_DIR;
  const {createBridge}=await import(pathToFileURL(path.join(root,'server/bridge.mjs')));const {createApi}=await import(pathToFileURL(path.join(root,'server/http.mjs')));
- const f=fixture('e2e'),rows=new Map();let chain=Promise.resolve();const serial=fn=>{const p=chain.then(fn);chain=p.catch(()=>{});return p;};
+ const f=fixture('e2e-'+mode),rows=new Map();let chain=Promise.resolve();const serial=fn=>{const p=chain.then(fn);chain=p.catch(()=>{});return p;};
  // Exercise the combined PR path with a real video Release, which the old
  // Tracker-only timing filter erased despite Radar's correct event prefill.
  f.item={...f.item,title:'Official Music Video Teaser e2e',summary:'Music video release: December 20, 2026 at 20:00 KST.'};
  f.d=radar.ingest(f.source,f.item,require('../src/services/radarClassification').classifyObservation(f.source,f.item)).discovery;
+ if(mode==='sony-linked') {
+  const news={id:'998877',title:'メディア情報更新 ミュージック・ジャパンTV',date:'2026.12.09',article:'<a href="https://www.sonymusic.co.jp/artist/StrayKids/media/">Details</a>'};
+  const media={items:{tv:[],radio:[],magazine:[],web:[{date:'2026.12.15',media:'ミュージック・ジャパンTV',note:'<p>放送: 2026年12月15日(火) 24:00 JST</p><a href="https://www.mjtv.jp/straykids/">Details</a>'}]},total_count:1};
+  const fetchImpl=async url=>new Response(url.includes('/information/')?'callback('+JSON.stringify({items:[news],total_count:1})+');':url.includes('/media/')?'callback('+JSON.stringify(media)+');':'<main><h1>Stray Kids Special</h1><p>Broadcast: 2026-12-15 24:00 JST</p></main>');
+  await require('../src/services/radarService').pollSource({...f.source,next_poll_at:null},require('../src/services/radarSources/sonyInfo'),{now:new Date('2026-12-09T17:00Z'),fetchImpl});
+  f.d=radar.listDiscoveries(f.context).find(d=>radar.supportingSources(d.id).some(s=>s.item_id==='998877'));
+ }
  const proposal=service.proposal(f.d,radar.supportingSources(f.d.id));
- assert.equal(proposal.originalDateTime,'2026-12-20T20:00');assert.equal(proposal.calendarEligible,true);
+ assert.equal(proposal.originalDateTime,mode==='video'?'2026-12-20T20:00':'2026-12-16T00:00');assert.equal(proposal.calendarEligible,true);
  assert.ok(require('../src/services/ownerCalendarService').suggestions(f.context,{now:new Date('2026-12-04T17:00Z')}).some(d=>d.id===f.d.id));
  const repo={transact:(id,fn)=>serial(async()=>{const value=await fn(structuredClone(rows.get(id)));rows.set(id,structuredClone(value));return value;}),import:(id,_url,fn)=>serial(async()=>{rows.set(id,await fn(structuredClone(rows.get(id))));return id;})};
  let services;let readRows=async()=>rows;let authenticate=async token=>({uid:token,email_verified:true});let ownerToken='owner';
@@ -137,12 +144,18 @@ test('cross-repository HTTP workflow: Radar → tracker → one owner approval �
  const app=createApi(bridge,trackerConfig,{TRACKER_PUBLIC_ORIGIN:'https://tracker.test'});const tracker=app.listen(0,'127.0.0.1');await new Promise(r=>tracker.once('listening',r));t.after(()=>tracker.close());
  const countBefore=count(),trackerUrl='http://127.0.0.1:'+tracker.address().port;
  await service.exportRadar(f.context,{env:f.env,now:new Date('2026-12-04T17:00Z'),fetchImpl:async(_url,options)=>fetch(trackerUrl+'/api/harmony/discoveries',options)});
- assert.equal(count(),countBefore);assert.ok((await readRows()).size>=1);const [id,row]=[...await readRows()].find(([,e])=>e.integration?.radarDiscoveryId===f.d.id);
+ assert.equal(count(),countBefore);assert.ok((await readRows()).size>=1);const [id,originalRow]=[...await readRows()].find(([,e])=>e.integration?.radarDiscoveryId===f.d.id);
+ assert.equal(originalRow.reviewState,'Needs Review');
+ const edited={...originalRow,title:'Owner-verified '+mode+' event',originalDateTime:'2026-12-20T21:15',notes:'Owner verified the official schedule.'};
+ const editResponse=await fetch(trackerUrl+'/api/tracker/events/'+id+'/edit',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+ownerToken,origin:'https://tracker.test'},body:JSON.stringify({event:edited,version:originalRow.integration.eventVersion})});
+ assert.equal(editResponse.status,200,await editResponse.text());assert.equal(count(),countBefore);
+ const row=(await readRows()).get(id);assert.equal(row.title,edited.title);assert.equal(row.reviewState,'Needs Review');
  const denied=await fetch(trackerUrl+'/api/tracker/events/'+id+'/action',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer stranger',origin:'https://tracker.test'},body:JSON.stringify({action:'approve',version:row.integration.eventVersion,preview:row})});assert.equal(denied.status,403);assert.equal(count(),countBefore);
  const response=await fetch(trackerUrl+'/api/tracker/events/'+id+'/action',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+ownerToken,origin:'https://tracker.test'},body:JSON.stringify({action:'approve',version:row.integration.eventVersion,preview:row})});
  assert.equal(response.status,200,await response.text());const published=(await readRows()).get(id);assert.equal(published.integration.status,'Published to Calendar');assert.equal(published.integration.receipt.destination.channelId,f.config.channel);assert.equal(count(),countBefore+1);
  const event=calendar.getEvent(f.target,published.integration.receipt.calendar_event_id);
- assert.equal(event.event_at,'2026-12-20T11:00:00.000Z');assert.equal(event.event_timezone,'Asia/Seoul');
+ assert.equal(event.event_at,'2026-12-20T12:15:00.000Z');assert.equal(event.title,edited.title);assert.equal(event.event_timezone,mode==='video'?'Asia/Seoul':'Asia/Tokyo');
+ assert.ok(published.integration.audit.some(a=>a.action==='owner-edit'));assert.ok(published.integration.audit.some(a=>a.action==='receipt-published'));
  assert.equal(inbox.waiting(f.context).some(x=>x.discovery_id===published.integration.receipt.discovery_id),false,'no second Harmony approval is required');
 });
 
