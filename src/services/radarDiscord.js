@@ -33,6 +33,12 @@ function payload(discovery, sources, options = {}) {
     new ButtonBuilder().setCustomId("harmony-radar:translate:" + discovery.id).setLabel(
       view.language === "Translation pending" ? "Translating…" : "Translate to English")
       .setStyle(ButtonStyle.Secondary).setDisabled(view.language === "Translation pending"));
+  const tracker=require('./visualTrackerService');
+  if(tracker.hubManaged(discovery.guild_id)){
+    controls.components.splice(0,3);
+    controls.addComponents(new ButtonBuilder().setCustomId('harmony-radar:hub:'+discovery.id).setLabel('Event Hub Status').setStyle(ButtonStyle.Secondary));
+    const url=tracker.hubUrl();if(url)controls.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Review in Event Hub').setURL(url));
+  }
   const card = channelView(discovery, source, view, currentTranslation, options.now);
   if (card.url) controls.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Original Source").setURL(card.url));
   const embed = new EmbedBuilder().setTitle(card.title).setAuthor({ name: "🔎 RADAR" })
@@ -40,7 +46,7 @@ function payload(discovery, sources, options = {}) {
     .addFields(...compactTiming(discovery, source),
       { name: "Category", value: presentation.cardText(contentLabel(discovery, source), 80), inline: true },
       { name: "Source", value: card.source });
-  if (discovery.handoff_result) {
+  if (discovery.handoff_result && !tracker.hubManaged(discovery.guild_id)) {
     // Keep a successfully handled card until the owner explicitly removes it.
     controls.components.splice(0, 3);
     controls.addComponents(new ButtonBuilder().setCustomId("harmony-radar:remove:" + discovery.id).setLabel("Remove from Radar").setStyle(ButtonStyle.Secondary));
@@ -63,7 +69,7 @@ async function recoverMessage(channel, client, discovery, reference) {
       // New cards retain immutable identity in their existing controls, without
       // displaying an internal ID. Keep legacy-footer recovery for old cards.
       const controlMatch = message.components?.some(row => row.components?.some(button =>
-        ["ignore", "watch", "calendar", "translate", "remove"].some(action =>
+        ["ignore", "watch", "calendar", "translate", "remove", "hub"].some(action =>
           (button.customId || button.data?.custom_id || button.custom_id) === `harmony-radar:${action}:${discovery.id}`)));
       if (message.author?.id === client.user.id && (controlMatch || message.embeds?.[0]?.footer?.text === "SKZ Radar #" + discovery.id)) return message;
     }
@@ -191,6 +197,7 @@ function calendarModal(discovery) {
   return modal;
 }
 async function performHandoff(client, guildId, discoveryId, actorId, details) {
+  require('./visualTrackerService').requireHubReview(guildId);
   const discovery = store.getDiscovery(guildId, discoveryId);
   const settings = store.getSettings(guildId);
   if (!discovery || !settings?.enabled) throw new Error("This Radar discovery is unavailable.");
@@ -277,7 +284,7 @@ function handoffFeedback(outcome) {
 }
 async function handleRadarInteraction(interaction) {
   if (await entryReview.handle(interaction)) return true;
-  const match = /^harmony-radar:(ignore|watch|calendar|handoff|translate|remove):(\d+)$/.exec(interaction.customId || "");
+  const match = /^harmony-radar:(ignore|watch|calendar|handoff|translate|remove|hub):(\d+)$/.exec(interaction.customId || "");
   if (!match) return false;
   const [, action, rawId] = match;
   const isModal = interaction.isModalSubmit?.();
@@ -295,6 +302,11 @@ async function handleRadarInteraction(interaction) {
       else await interaction.followUp({ content, flags: MessageFlags.Ephemeral });
     } else await interaction.reply({ content, flags: MessageFlags.Ephemeral });
     return true;
+  }
+  if(require('./visualTrackerService').hubManaged(interaction.guildId) && ['hub','calendar','handoff','ignore','watch','remove'].includes(action)){
+    const url=require('./visualTrackerService').hubUrl();
+    const body={content:'Review, edit and approve this event in the Event Hub. '+(url||'Event Hub configuration is incomplete; the discovery remains saved.'),flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}};
+    if(['calendar','handoff'].includes(action))await interaction.editReply(body);else await interaction.followUp(body);return true;
   }
   if (discovery.review_state === "Ignored") {
     const body = { content: "This item was removed from Radar. Its decision is preserved.", flags: MessageFlags.Ephemeral };
