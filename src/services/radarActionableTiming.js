@@ -13,6 +13,7 @@ const day = (y,m,d) => `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2
 function validDate(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') && Number.isFinite(Date.parse(d+'T00:00:00Z')) && new Date(d+'T00:00:00Z').toISOString().slice(0,10) === d; }
 function metadata(source) { try { return typeof source.metadata === 'string' ? JSON.parse(source.metadata) : source.metadata || {}; } catch { return {}; } }
 function meaning(text) {
+  text=text.replace(/SKZ[ -]REPLAY/gi,'SKZ release series');
   // Transactions outrank incidental event/product names. They never become event starts.
   const transaction = [
     [/tickets?|ticketing|チケット|티켓|예매/i,'Ticket sales'],
@@ -26,7 +27,7 @@ function meaning(text) {
   let base = baseTransaction;
   if (!base) {
     if (/replay|rebroadcast|アーカイブ|再放送|다시\s*보기|재방송/i.test(text)) base='Replay';
-    else if (/listening\s*part(?:y|ies)|リスニング.?パーティ|리스닝.?파티/i.test(text)) base='Listening party';
+    else if (/(?:listening|watch)[- ]*part(?:y|ies)|リスニング.?パーティ|리스닝.?파티/i.test(text)) base='Listening party';
     else if (/livestream|live[- ]?stream|生配信|ライブ配信|라이브|생방송/i.test(text)) base='Livestream';
     else if (/winner|results|当選|당첨/i.test(text)) base='Results';
     else if (/broadcast|television|放送|방송/i.test(text)) base='Broadcast';
@@ -90,6 +91,7 @@ function parseClock(text) {
   let hour=Number(m[2]),minute=Number(m[3]||m[4]||0),meridiem=m[1]||m[5];
   if(meridiem&&((hour<1&&!(/^am$/i.test(meridiem)&&hour===0))||hour>12))return {invalid:true};
   if(meridiem)hour=hour%12+(/pm|오후|午後/i.test(meridiem)?12:0);
+  if(hour>=24&&hour<=29&&minute<=59&&!meridiem)return {time:String(hour-24).padStart(2,'0')+':'+String(minute).padStart(2,'0'),dayOffset:1,extended:hour!==24||minute!==0,length:m[0].length,rest:clean.slice(m[0].length)};
   if(hour>23||minute>59)return {invalid:true};
   return {time:String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0'),length:m[0].length,rest:clean.slice(m[0].length)};
 }
@@ -164,13 +166,13 @@ function extractSourceTiming(source={}) {
   if(text.length>MAX_TEXT||meta.timingIncomplete)return {entries:[],uncertain:true,incomplete:true,openings:[],closings:[]};
   const entries=[],openings=[],closings=[],unknownDates=[];let uncertain=FUTURE_UNKNOWN.test(text),heading='';
   const titleMeaning=meaning(title);
-  let documentZone=null;
+  let documentZone=meta.sourceTimezone || null;
   // Preserve HTML row boundaries supplied by adapters; do not split decimal dates.
   const lines=text.normalize('NFKC').replace(/https?:\/\/[^\s<>]+/giu,'').split(/[。！？!?;；\n]|\.(?=\s+[A-Za-z]|$)/u);
   for(let line=0;line<lines.length;line++) {
     const clause=lines[line].trim();if(!clause)continue;
     const tokens=dateTokens(clause),direct=meaning(clause);
-    if(/(?:all times|すべての時刻|모든 시간)/i.test(clause)) documentZone=zoneFor(clause);
+    if(/(?:all times|すべての時刻|모든 시간)/i.test(clause)) {documentZone=zoneFor(clause);heading='';}
     if(PUBLICATION.test(clause)) {if(tokens.length&&direct)uncertain=true;heading='';continue;}
     if(/\b(?:previous|prior|earlier|historical)\b|last year|昨年|이전|지난/i.test(clause)) {heading='';continue;}
     if(UNCERTAIN.test(clause)) {uncertain=true;heading='';continue;}
@@ -201,6 +203,7 @@ function extractSourceTiming(source={}) {
       if(tokens.length===1 && /^\s*(?:Time zone|Timezone|タイムゾーン|시간대)\s*[:：]/i.test(lines[line+1]||'')) tail+=' '+lines[++line];
       let time=parseClock(tail.replace(/^\s*\|\s*/,''));
       const timezone=zoneFor((time.rest||tail).split(/[,、。]/)[0])||zoneFor(heading)||documentZone;
+      if(time.extended && !(timezone==='Asia/Tokyo' && ['Broadcast','Appearance','Replay'].includes(semantic.base)))return {invalid:true};
       // Dual-zone official notation: retain the first zone/time only when its
       // alternate clock confirms the same instant. Never arbitrarily choose.
       const firstZone=zoneFor((time.rest||'').split('|')[0]);
@@ -208,7 +211,8 @@ function extractSourceTiming(source={}) {
         const alt=parseClock(time.rest.slice(time.rest.indexOf('|')+1).trim());
         const altZone=zoneFor(alt.rest||'');
         if(alt.time&&altZone) {
-          const a=instantFor(t.date,time.time,firstZone),b=instantFor(t.date,alt.time,altZone);
+          const roll=(d,c)=>c.dayOffset?new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10):d;
+          const a=instantFor(roll(t.date,time),time.time,firstZone),b=instantFor(roll(t.date,alt),alt.time,altZone);
           if(a&&a===b)return {...time,timezone:firstZone};
           return {invalid:true};
         }
@@ -219,19 +223,21 @@ function extractSourceTiming(source={}) {
     if(times.some(t=>t.invalid)){uncertain=true;continue;}
     const adjusted=/rescheduled|new date|変更後|振替|변경된|변경 후/i.test(clause);
     const cancelled=/\b(?:cancelled|canceled|cancellation)\b|中止|취소/i.test(clause);
-    const make=(t,i)=>{ const purpose=window?semantic:localMeanings[i]; return {date:t.date,time:times[i].time,timezone:times[i].timezone,label:purpose.label,
+    const rolledDate=(d,c)=>c?.dayOffset?new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10):d;
+    const make=(t,i)=>{ const purpose=window?semantic:localMeanings[i]; return {date:rolledDate(t.date,times[i]),time:times[i].time,timezone:times[i].timezone,label:purpose.label,
       kind:cancelled?'cancelled':purpose.closing?'deadline':purpose.transactional?'opening':purpose.base==='Replay'?'replay':purpose.base==='Results'?'notice':'event',
       subject:purpose.base,rescheduled:adjusted,evidence:clause}; };
     if(semantic.transactional&&!window&&!semantic.closing)openings.push(semantic.base);
     if(semantic.transactional&&(window||semantic.closing))closings.push(semantic.base);
     const sameDayEnd = tokens.length===1 && times[0].time && /^\s*[-–—~〜～]/.test(times[0].rest||'') ? parseClock(times[0].rest.replace(/^\s*[-–—~〜～]\s*/,'')) : null;
-    if(sameDayEnd?.invalid || (sameDayEnd?.time && sameDayEnd.time<times[0].time)) {uncertain=true;continue;}
+    if(sameDayEnd?.extended && !(times[0].timezone==='Asia/Tokyo' && ['Broadcast','Appearance','Replay'].includes(semantic.base))) {uncertain=true;continue;}
+    if(sameDayEnd?.invalid || (sameDayEnd?.time && !sameDayEnd.dayOffset && sameDayEnd.time<times[0].time)) {uncertain=true;continue;}
     if(adjusted && window && /\bfrom\b/i.test(clause)) entries.push({...make(tokens[1],1),kind:'event',label:semantic.base+' (rescheduled)'});
     else if(sameDayEnd?.time) {
-      entries.push({...make(tokens[0],0),kind:'window',label:semantic.base,endDate:tokens[0].date,endTime:sameDayEnd.time,endTimezone:times[0].timezone});
+      entries.push({...make(tokens[0],0),kind:'window',label:semantic.base,endDate:rolledDate(tokens[0].date,sameDayEnd),endTime:sameDayEnd.time,endTimezone:times[0].timezone});
       if(semantic.transactional)closings.push(semantic.base);
     }
-    else if(window)entries.push({...make(tokens[0],0),kind:'window',label:semantic.base,endDate:tokens[1].date,endTime:times[1].time,endTimezone:times[1].timezone});
+    else if(window)entries.push({...make(tokens[0],0),kind:'window',label:semantic.base,endDate:rolledDate(tokens[1].date,times[1]),endTime:times[1].time,endTimezone:times[1].timezone});
     else entries.push(...tokens.map(make));
   }
   if(unknownDates.length) {
