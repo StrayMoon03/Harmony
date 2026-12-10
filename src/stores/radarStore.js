@@ -47,6 +47,16 @@ function ensureSources(guildId, definitions) {
     insert.run(guildId, source.key, source.accountId, source.url, "official", JSON.stringify(source.accountMetadata || {}));
   }
 }
+function addSource(guildId,definition) {
+ const checked=require('../services/radarSources/registry').definition(definition.url);
+ if(checked.key!==definition.key || checked.accountId!==definition.accountId)throw Error('Official source identity mismatch.');
+ if(listSources(guildId).length>=32 && !listSources(guildId).some(s=>s.provider===definition.key && s.account_id===definition.accountId))throw Error('Official source limit reached.');
+ ensureSources(guildId,[definition]);return listSources(guildId).find(s=>s.provider===definition.key && s.account_id===definition.accountId);
+}
+function sourceHealth(guildId,now=new Date()) {
+ return listSources(guildId).map(s=>({id:s.id,provider:s.provider,url:s.source_url,enabled:Boolean(s.enabled),lastAttempt:s.last_attempt_at,lastSuccess:s.last_success_at,nextPoll:s.next_poll_at,
+ state:!s.enabled?'paused':s.error?'failed':!s.last_success_at?'not verified':now-Date.parse(s.last_success_at)>3600000?'stale':s.limitation?'limited':'checked',error:s.error,limitation:s.limitation,continuation:Boolean(s.traversal_state)}));
+}
 function listSources(guildId) {
   return getDb().prepare("SELECT * FROM radar_sources WHERE guild_id = ? ORDER BY id").all(guildId);
 }
@@ -73,7 +83,7 @@ function supportingSources(discoveryId) {
 function watchedItems(sourceId) {
   return getDb().prepare(`SELECT DISTINCT o.* FROM radar_observations o
     JOIN radar_support a ON a.observation_id=o.id JOIN radar_discoveries d ON d.id=a.discovery_id
-    WHERE o.source_id=? AND a.active=1 AND d.review_state='Watching' ORDER BY o.id`).all(sourceId);
+    WHERE o.source_id=? AND a.active=1 AND d.review_state!='Ignored' AND (d.review_state='Watching' OR json_array_length(o.metadata,'$.linkedEvidence')>0 OR json_array_length(o.metadata,'$.linkedFailures')>0) ORDER BY o.id`).all(sourceId);
 }
 function knownItems(sourceId) {
   return new Set(getDb().prepare("SELECT item_id FROM radar_observations WHERE source_id=?").all(sourceId).map((row) => row.item_id));
@@ -224,6 +234,6 @@ function saveDelivery(discoveryId, channelId, messageId, contentHash, checkedAt 
 }
 module.exports = {
   CATEGORIES, dismissDiscovery, existingDelivery, deleteDelivery, hash, getSettings, listSettings, saveSettings, setEnabled, setDeliveryError,
-  setCalendarTarget, ensureSources, listSources, updateSource, getDiscovery, listDiscoveries, supportingSources,
+  setCalendarTarget, ensureSources, addSource, sourceHealth, listSources, updateSource, getDiscovery, listDiscoveries, supportingSources,
   watchedItems, knownItems, setReviewState, ingest, saveClassification, reserveHandoff, calendarEvent, saveHandoff, delivery, saveDelivery, resetDeletedDelivery, saveRecoveryProgress,
 };
