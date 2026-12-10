@@ -15,6 +15,8 @@ const data = new SlashCommandBuilder().setName("harmony-radar")
   .addSubcommand((sub) => sub.setName("check").setDescription("Poll due sources and retry pending Radar deliveries"))
   .addSubcommand((sub) => sub.setName("off").setDescription("Pause Radar in this Harmony server"))
   .addSubcommand((sub) => sub.setName("on").setDescription("Resume Radar with its saved source history"))
+  .addSubcommand(sub=>sub.setName('source-add').setDescription('Add a validated public official source').addStringOption(o=>o.setName('url').setDescription('Reviewed official schedule, programme or YouTube feed URL').setRequired(true)))
+  .addSubcommand(sub=>sub.setName('source-state').setDescription('Enable or pause a saved source by ID').addIntegerOption(o=>o.setName('id').setDescription('ID shown by status').setRequired(true)).addBooleanOption(o=>o.setName('enabled').setDescription('Polling enabled').setRequired(true)))
   .addSubcommand((sub) => sub.setName("source").setDescription("Enable or pause one official source")
     .addStringOption((option) => option.setName("source").setDescription("Official Radar source").setRequired(true)
       .addChoices(...SOURCES.map((source) => ({ name: source.key, value: source.key }))))
@@ -56,6 +58,15 @@ async function execute(interaction) {
       store.setCalendarTarget(guildId, targetId);
       return interaction.editReply("Calendar candidates will be handed to " + target.name + " only after an explicit owner/admin action.");
     }
+    if(action==='source-add') {
+      const definition=require('../services/radarSources/registry').definition(interaction.options.getString('url',true));
+      const added=store.addSource(guildId,definition);return interaction.editReply(`Saved official source #${added.id}. No polling or publication was performed by this action.`);
+    }
+    if(action==='source-state') {
+      const source=store.listSources(guildId).find(s=>s.id===interaction.options.getInteger('id',true));
+      if(!source)return interaction.editReply('Unknown source in this server.');
+      store.updateSource(source.id,{enabled:interaction.options.getBoolean('enabled',true)?1:0});return interaction.editReply('Saved source polling state.');
+    }
     if (action === "source") {
       const provider = interaction.options.getString("source", true);
       const source = store.listSources(guildId).find((item) => item.provider === provider);
@@ -70,16 +81,16 @@ async function execute(interaction) {
       return interaction.editReply("Radar check complete. " + results.map((item) => item.source + " " + (item.skipped ? "not due / backing off" : item.ok ? "checked" : "failed")).join(" · ") +
         (store.getSettings(guildId).delivery_error ? "\n" + store.getSettings(guildId).delivery_error : ""));
     }
-    await syncRadarChannel(interaction.client, guildId);
+    // Status never polls, reclassifies or edits Discord messages.
     const current = store.getSettings(guildId);
     return interaction.editReply([
       "Radar " + (current.enabled ? "On" : "Off") + " · <#" + current.channel_id + "> · polls every 15 minutes",
       "Calendar server " + (current.calendar_guild_id || "not configured"),
       require("../services/visualTrackerService").status(guildId),
       ...store.listSources(guildId).map((source) => [
-        source.provider + " · " + source.authority + " · " + (source.enabled ? source.result : "paused"),
+        "#" + source.id + " " + source.provider + " · " + store.sourceHealth(guildId).find(s=>s.id===source.id).state + " · " + source.authority + " · " + (source.enabled ? source.result : "paused"),
         "Last attempt " + (source.last_attempt_at || "none") + " · last success " + (source.last_success_at || "none"),
-        source.error, source.limitation,
+        source.source_url, source.error, source.limitation,
       ].filter(Boolean).join("\n")),
       current.delivery_error,
     ].filter(Boolean).join("\n\n").slice(0, 1900));

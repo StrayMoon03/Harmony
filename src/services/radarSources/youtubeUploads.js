@@ -38,14 +38,23 @@ function parseFeed(xml, channelId = accountId) {
 async function fetchItems({ source, since, fetchImpl, budget }) {
   const result = await requestText(source.source_url, { fetchImpl, budget, headers: conditionalHeaders(source) });
   if (result.status === 304) return { notModified: true };
-  const entries = parseFeed(result.text, source.account_id);
+  const entries=parseFeed(result.text,source.account_id);let watched=0;
+  for(const item of entries) {
+    if(watched>=2 || budget && budget.remaining<=1)break;
+    if(!/premiere|livestream|live[- ]stream|生配信|プレミア|생방송/i.test(item.title+' '+item.summary))continue;
+    watched++;
+    try {const page=await requestText(item.url,{fetchImpl,budget});const scheduled=require('./youtubeSchedule').scheduledTiming(page.text,item.id,source.account_id);
+      if(scheduled)item.metadata={...item.metadata,scheduledBroadcast:scheduled,timingText:item.metadata.timingText+'\n'+scheduled.timingText};
+      else item.metadata.scheduleLimitation='youtube_schedule_not_verified';
+    }catch(error){if(error.retryAfterMs>0)throw error;item.metadata.scheduleLimitation='youtube_schedule_unavailable';}
+  }
   const dates = entries.map((item) => item.publishedAt).filter(Boolean).sort();
   const coverage = dates[0] && dates[0] <= since;
   return {
-    items: entries.filter((item) => !item.publishedAt || item.publishedAt >= since),
+    items: entries.filter((item) => !item.publishedAt || item.publishedAt >= since || item.updatedAt >= since),
     etag: result.etag, lastModified: result.lastModified,
     cursor: entries[0]?.id || source.cursor,
-    limitation: coverage ? null : "YouTube feed history does not establish full requested coverage. No API catch-up is enabled.",
+    limitation: [coverage?null:"YouTube feed history does not establish full requested coverage. No API catch-up is enabled.",...new Set(entries.map(i=>i.metadata.scheduleLimitation).filter(Boolean))].filter(Boolean).join(' ') || null,
   };
 }
 module.exports = {

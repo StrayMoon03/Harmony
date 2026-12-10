@@ -5,6 +5,9 @@ const youtube = require("./radarSources/youtubeUploads");
 const sony = require("./radarSources/sonyInfo");
 
 const SOURCES = [jype, youtube, sony];
+const ADAPTERS=[...SOURCES,require('./radarSources/jypeSchedule'),require('./radarSources/officialPage'),require('./radarSources/sonyMedia')];
+const {enrich}=require('./radarSources/linkedDetails');
+const WAKE_MS=30000;
 const POLL_MS = 15 * 60 * 1000;
 const CATCHUP_MS = 7 * 24 * 60 * 60 * 1000;
 const OVERLAP_MS = 48 * 60 * 60 * 1000;
@@ -31,7 +34,7 @@ async function pollSource(source, adapter, { now = new Date(), fetchImpl } = {})
       for (let n = 0; n < Math.min(2, watched.length); n++) {
         const index = (source.watch_cursor + n) % watched.length;
         try {
-          const item = await adapter.revisit(watched[index], { fetchImpl, budget });
+          const item=await enrich(await adapter.revisit(watched[index],{fetchImpl,budget}),{fetchImpl,budget});
           store.ingest(source, item, classifyObservation(source, item), timestamp);
         } catch (error) {
           if (error.retryAfterMs > 0) throw error;
@@ -43,17 +46,20 @@ async function pollSource(source, adapter, { now = new Date(), fetchImpl } = {})
       limitations.push("Watched edits are checked only within this source's available listing/feed history.");
     }
     const result = await adapter.fetchItems({ source, since, fetchImpl, budget, now: timestamp, knownIds: store.knownItems(source.id) });
-    for (const item of result.items || []) {
-      store.ingest(source, item, classifyObservation(source, item), timestamp);
+    const detailFailures=[];
+    for(const original of result.items || []) {
+      const item=await enrich(original,{fetchImpl,budget});
+      detailFailures.push(...(item.metadata?.linkedFailures || []));
+      store.ingest(source,item,classifyObservation(source,item),timestamp);
     }
     store.updateSource(source.id, {
       initialized_at: result.continuation ? source.initialized_at : source.initialized_at || timestamp,
       traversal_state: result.continuation || null, cursor: result.cursor || source.cursor,
       last_success_at: result.continuation ? source.last_success_at : result.coveredThrough || timestamp,
-      next_poll_at: new Date(now.getTime() + (Date.now() - started) + POLL_MS).toISOString(),
+      next_poll_at: new Date(now.getTime() + POLL_MS).toISOString(),
       etag: result.etag || source.etag, last_modified: result.lastModified || source.last_modified,
       result: result.notModified ? "not_modified" : "ok", error: null,
-      limitation: result.notModified ? source.limitation : [...limitations, result.limitation].filter(Boolean).join(" ") || null,
+      limitation: result.notModified ? source.limitation : [...limitations,...new Set(detailFailures),result.limitation].filter(Boolean).join(" ") || null,
     });
     return { source: source.provider, ok: true, count: result.items?.length || 0 };
   } catch (error) {
@@ -88,10 +94,11 @@ async function pollRadar(client, guildId, options = {}) {
     // can drain saved work while a slow provider is still spending its budget.
     const sync = client ? () => require("./radarDiscord").syncRadarChannel(client, guildId) : async () => {};
     await sync();
-    await Promise.all(store.listSources(guildId).map(async (source) => {
-      const adapter = (options.adapters || SOURCES).find((candidate) => candidate.key === source.provider);
-      if (adapter) results.push(await pollSource(source, adapter, options));
+    const polled=await Promise.all(store.listSources(guildId).map(async source=>{
+      const adapter=(options.adapters || ADAPTERS).find(a=>a.key===source.provider);
+      return adapter?pollSource(source,adapter,options):null;
     }));
+    results.push(...polled.filter(Boolean));
     await exportTracker();
     if (client) {
       // Separate delivery failure from provider polling and retain all observations.
@@ -106,13 +113,15 @@ async function pollRadar(client, guildId, options = {}) {
 function startRadar(client) {
   const run = async () => {
     for (const settings of store.listSettings()) {
-      try { await pollRadar(client, settings.guild_id); }
+      try {const sources=store.listSources(settings.guild_id);
+        if(!sources.length || sources.some(s=>s.enabled && (!s.next_poll_at || Date.parse(s.next_poll_at)<=Date.now()))) await pollRadar(client,settings.guild_id);
+      }
       catch { console.warn("Radar poll failed for a configured Harmony server."); }
     }
   };
   run().catch(() => console.warn("Radar startup poll failed."));
-  const timer = setInterval(run, POLL_MS);
+  const timer = setInterval(run, WAKE_MS);
   timer.unref?.();
   return timer;
 }
-module.exports = { SOURCES, POLL_MS, CATCHUP_MS, OVERLAP_MS, pollSource, pollRadar, startRadar };
+module.exports = { SOURCES, ADAPTERS, WAKE_MS, POLL_MS, CATCHUP_MS, OVERLAP_MS, pollSource, pollRadar, startRadar };

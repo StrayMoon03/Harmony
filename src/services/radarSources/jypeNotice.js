@@ -49,7 +49,8 @@ async function revisit(item, { fetchImpl, budget }) {
 async function fetchItems({ source, since, fetchImpl, budget = workBudget(), now = new Date().toISOString(), knownIds = new Set() }) {
   const saved = source.traversal_state ? JSON.parse(source.traversal_state) : null;
   const state = saved || { page: 1, pending: [], since, coveredThrough: now, cursor: source.cursor };
-  const items = [];
+  const items=[];state.retry ||= [];
+  const due=state.retry.filter(e=>Date.parse(e.retryAt)<=Date.parse(now));state.retry=state.retry.filter(e=>Date.parse(e.retryAt)>Date.parse(now));state.pending.push(...due);
   let complete = false;
   try {
     // A resumed backlog does not hide newly published head items. At most two requests
@@ -75,7 +76,10 @@ async function fetchItems({ source, since, fetchImpl, budget = workBudget(), now
         const entry = state.pending[0];
         // Checkpoint advances only after a complete, parsed detail response.
         if (!items.some((item) => item.id === entry.id)) {
-          items.push(parseDetail((await requestText(entry.url, { fetchImpl, budget })).text, entry));
+          try {items.push(parseDetail((await requestText(entry.url,{fetchImpl,budget})).text,entry));}
+          catch(error){if(error.retryAfterMs>0 || error.message==='source_budget_exhausted' || error.name==='TimeoutError')throw error;
+            if(state.retry.length>=128)throw Error('notice_detail_retry_capacity');
+            state.retry.push({...entry,attempts:(entry.attempts||0)+1,retryAt:new Date(Date.parse(now)+Math.min(86400000,900000*2**Math.min(entry.attempts||0,7))).toISOString()});}
         }
         state.pending.shift();
       }
@@ -83,7 +87,7 @@ async function fetchItems({ source, since, fetchImpl, budget = workBudget(), now
   } catch (error) {
     if (error.message !== "source_budget_exhausted" && error.name !== "TimeoutError") throw error;
   }
-  return { items, cursor: state.cursor, coveredThrough: state.coveredThrough || now, continuation: complete ? null : JSON.stringify(state),
-    limitation: complete ? null : "Notice work budget reached; saved traversal will resume next cycle." };
+  return { items, cursor: state.cursor, coveredThrough: state.coveredThrough || now, continuation: complete && !state.retry.length ? null : JSON.stringify(state),
+    limitation: state.retry.length?"Notice detail retries pending; healthy records retained and coverage incomplete.":complete?null:"Notice work budget reached; saved traversal will resume next cycle." };
 }
 module.exports = { key, accountId: "straykids", url: ORIGIN + "/notice", parseListing, parseDetail, fetchItems, revisit };

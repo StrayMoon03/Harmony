@@ -13,6 +13,9 @@ const PREORDER = /pre[- ]?order|予約販売|예약판매|预售|預售/i;
 const RESERVATION = /reservations?|予約受付|사전예약/i;
 const LIVE_CONTEXT = /concert|event|listening party|fan[- ]?meet|ライブ|公演|イベント|콘서트|공연|행사/i;
 const CATEGORY_RULES = [
+  ["Event", /livestream|live[- ]?stream|watch[- ]?party|生配信|ライブ配信|생방송/i],
+  ["Appearance", /broadcast|television|テレビ|放送|방송/i],
+  ["Release", /skz[ -]replay/i],
   ["Pop-up", /pop\s*[-‐‑–—]?\s*up(?: store)?|ポップ.?アップ|팝업|快闪店|快閃店/i],
   ["New Content", /skz[ -]?code|talker|racha[ -]?log|vlog|music video|\bmv\b|making (?:movie|film|video)|behind[- ]the[- ]scenes|dance practice|teaser|ミュージックビデオ|メイキング|ビハインド|뮤직비디오|비하인드|영상|動画|映像/i],
   ["Merch / Sale", /merch|goods|商品|グッズ|굿즈|周边|周邊|pre[- ]?order|予約販売|예약판매|预售|預售/i],
@@ -36,7 +39,8 @@ function classifyObservation(source, item) {
   const title = String(item.title || "").normalize("NFC").replace(/\s+/gu, " ");
   let metadata = item.metadata || {};
   if (typeof metadata === "string") { try { metadata = JSON.parse(metadata); } catch { metadata = {}; } }
-  const body = cleanContent(String(item.summary || "").slice(0, CLASSIFICATION_CONTEXT_LIMIT), title);
+  const linked=(metadata.linkedEvidence || []).map(e=>e.title+" "+e.text).join(" ");
+  const body=cleanContent((String(item.summary || "")+" "+linked).slice(0,CLASSIFICATION_CONTEXT_LIMIT),title);
   const match = (text, primary = false) => {
     const ticketing = APPLICATION.test(text) || (TICKETS.test(text) && (primary || /open|sale|application|受付|販売|예매/i.test(text))) ||
       (RESERVATION.test(text) && LIVE_CONTEXT.test(text) && !PREORDER.test(text));
@@ -47,11 +51,14 @@ function classifyObservation(source, item) {
   const titleMatch = match(title, true);
   const contextMatch = match(body) || match(String(metadata?.sourceCategory || ""));
   const matched = titleMatch && titleMatch[0] !== "Announcement" ? titleMatch : contextMatch || titleMatch;
-  const category = source.provider === "youtube-uploads" ? "New Content" : matched?.[0] || "Unknown";
+  const broadcast=matched?.[0]==='New Content' && source.provider!=='youtube-uploads' && require('./radarActionableTiming').extractSourceTiming(item).entries.some(e=>['Broadcast','Appearance'].includes(e.subject));
+  const category = source.provider === "youtube-uploads" ? "New Content" : broadcast?'Appearance':matched?.[0] || "Unknown";
   // Links embedded in an article are supporting evidence, not the article's identity.
   // Only a canonical video URL proves primary video identity in Phase 1A.
   const primaryVideo = extractYouTubeId(item.url);
-  const correlationKey = primaryVideo ? "youtube:" + primaryVideo : null;
+  const ids=[...new Set((metadata.linkedEvidence || []).map(e=>e.mediaRecordId).filter(id=>/^[a-f0-9]{64}$/.test(id || '')))];
+  const mediaId=source.provider==='sony-media' && /^[a-f0-9]{64}$/.test(String(item.id || ''))?item.id:ids.length===1?ids[0]:null;
+  const correlationKey=primaryVideo?'youtube:'+primaryVideo:mediaId?'sony-media:'+mediaId:null;
   const original = { ...item, provider: source.provider };
   const content = contentIdentity(original);
   const potential = content.isContent ? hasScheduledTiming(original) : ["Event", "Release", "Appearance", "Ticketing", "Pop-up", "Merch / Sale"].includes(category);

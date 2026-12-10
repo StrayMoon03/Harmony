@@ -86,6 +86,7 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     sessions.set(s.token, s); return s;
   }
   async function open(i, discovery, capabilities) {
+    if(require('./visualTrackerService').hubManaged(discovery.guild_id)){await i.editReply('Review this Radar event in the Event Hub.');return;}
     prune();
     let s = [...sessions.values()].find(s => s.actorKey === key(i) && s.discovery?.id === discovery.id && !s.completed);
     if (!s) {
@@ -156,6 +157,7 @@ function createEntryReview({ syncRadarChannel, removeRadarCard }) {
     try {
       await owner.authorize(i.client, i.guildId, i.user.id);
       if (s.discovery) {
+        require('./visualTrackerService').requireHubReview(s.discovery.guild_id);
         await owner.authorize(i.client, s.discovery.guild_id, i.user.id);
         if (!store.getSettings(s.discovery.guild_id)?.enabled) throw new Error('This Radar inbox is no longer enabled.');
       }
