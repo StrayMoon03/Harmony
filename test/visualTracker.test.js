@@ -19,7 +19,7 @@ function fixture(tag='fixture'){
  const source=radar.listSources(context)[0];
  const item={id:'visual-livestream-'+tag,title:'Official livestream '+tag,summary:'Livestream: December 20, 2026 at 20:00 KST.',publishedAt:'2026-12-04',url:'https://www.sonymusic.co.jp/artist/StrayKids/info/991-'+tag};
  const d=radar.ingest(source,item,{category:'Event',members:[],eligibility:'Potential',confidence:'rule-based',reason:'Owner review required'}).discovery;
- const env={HARMONY_VISUAL_TRACKER_ENABLED:'true',HARMONY_VISUAL_TRACKER_ENVIRONMENT:'test',HARMONY_VISUAL_TRACKER_SECRET:'s'.repeat(32),HARMONY_VISUAL_TRACKER_IMPORT_URL:'https://tracker.test/api/harmony/discoveries',
+ const env={HARMONY_VISUAL_TRACKER_ENABLED:'true',HARMONY_VISUAL_TRACKER_ENVIRONMENT:'test',HARMONY_VISUAL_TRACKER_SECRET:'s'.repeat(32),HARMONY_VISUAL_TRACKER_IMPORT_URL:'https://tracker.test/api/harmony/discoveries',HARMONY_VISUAL_TRACKER_HUB_URL:'https://tracker.test/',
  HARMONY_TRACKER_CONTEXT_GUILD_ID:context,HARMONY_VISUAL_TRACKER_OWNER_UID:'owner',HARMONY_VISUAL_TRACKER_OWNER_DISCORD_ID:actor,
  HARMONY_VISUAL_TRACKER_CALENDAR_CHANNEL_ID:channelId,HARMONY_TRACKER_BRIDGE_SIGNING_KEY_PEM:pem};
  const config=service.config(env),body={environment:'test',schema_version:protocol.VERSION,record_type:'tracker_calendar_approval',ownerUid:'owner',discovery_id:'web-fixture',revision:1,
