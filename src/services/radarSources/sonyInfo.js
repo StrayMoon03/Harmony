@@ -52,4 +52,8 @@ async function fetchItems({ source, since, fetchImpl, budget = workBudget(), now
   return { items, cursor: state.cursor, coveredThrough: state.coveredThrough || now, continuation: complete ? null : JSON.stringify(state),
     limitation: complete ? null : "Sony work budget reached; saved traversal will resume next cycle." };
 }
-module.exports = { key: "sony-info", accountId: "StrayKids", url, parsePage, fetchItems };
+async function revisit(item,{fetchImpl,budget}) {
+ const response=await requestText(ORIGIN+'/json/v2/artist/StrayKids/information/start/0/count/20',{fetchImpl,budget});
+ return parsePage(response.text).items.find(e=>e.id===item.item_id) || {id:item.item_id,url:item.canonical_url,aliases:JSON.parse(item.aliases),title:item.title,summary:item.summary,publishedAt:item.published_at,metadata:JSON.parse(item.metadata)};
+}
+module.exports = { revisit, key: "sony-info", accountId: "StrayKids", url, parsePage, fetchItems };
