@@ -51,7 +51,8 @@ function classifyObservation(source, item) {
   const titleMatch = match(title, true);
   const contextMatch = match(body) || match(String(metadata?.sourceCategory || ""));
   const matched = titleMatch && titleMatch[0] !== "Announcement" ? titleMatch : contextMatch || titleMatch;
-  const category = source.provider === "youtube-uploads" ? "New Content" : matched?.[0] || "Unknown";
+  const broadcast=matched?.[0]==='New Content' && source.provider!=='youtube-uploads' && require('./radarActionableTiming').extractSourceTiming(item).entries.some(e=>['Broadcast','Appearance'].includes(e.subject));
+  const category = source.provider === "youtube-uploads" ? "New Content" : broadcast?'Appearance':matched?.[0] || "Unknown";
   // Links embedded in an article are supporting evidence, not the article's identity.
   // Only a canonical video URL proves primary video identity in Phase 1A.
   const primaryVideo = extractYouTubeId(item.url);
