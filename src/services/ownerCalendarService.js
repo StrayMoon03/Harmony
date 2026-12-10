@@ -54,6 +54,7 @@ function inputFor(d, actorId, identity, provenance = []) {
     sourceMetadata: JSON.stringify({ allDay: !d.time, calendarCategory: d.category }), sourceProvenance: provenance };
 }
 async function publish(client, contextGuildId, actorId, draft, destination, radarGuildId = null, discoveryId = null) {
+  if(radarGuildId && discoveryId)require('./visualTrackerService').requireHubReview(radarGuildId);
   await authorize(client, contextGuildId, actorId);
   if (radarGuildId) await authorize(client, radarGuildId, actorId);
   const discovery = discoveryId ? radar.getDiscovery(radarGuildId, discoveryId) : null;
