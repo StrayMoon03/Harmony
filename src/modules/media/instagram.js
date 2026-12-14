@@ -1,8 +1,10 @@
 const INSTAGRAM_URL_REGEX =
-  /https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)\/?(?:\?[^\s]*)?/gi;
+  /https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p|tv|share\/reel|share\/p|share)\/([A-Za-z0-9_-]+)\/?(?:\?[^\s]*)?/gi;
 
 /**
- * Finds supported Instagram links in a Discord message.
+ * Finds supported Instagram links in a Discord message. This includes app
+ * share links (/share/<code>, /share/reel/<code>, /share/p/<code>), which
+ * must be resolved to a real post URL before use.
  *
  * @param {string} content
  * @returns {string[]}

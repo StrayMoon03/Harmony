@@ -9,6 +9,10 @@ const {
   extractInstagramId,
 } = require("../modules/media/instagram");
 const {
+  isInstagramShareLink,
+  resolveInstagramShareUrl,
+} = require("../modules/media/instagramShare");
+const {
   findFacebookLinks,
   extractFacebookId,
   isFacebookShareAlias,
@@ -53,9 +57,14 @@ const data = new SlashCommandBuilder()
 async function resolveShareKey(input) {
   const instagramUrl = findInstagramLinks(input)[0];
   if (instagramUrl) {
+    // Share links are resolved to the real shortcode so they match the key
+    // the normal share flow stored.
+    const resolvedUrl = isInstagramShareLink(instagramUrl)
+      ? await resolveInstagramShareUrl(instagramUrl)
+      : instagramUrl;
     return {
       platform: "instagram",
-      mediaId: extractInstagramId(instagramUrl),
+      mediaId: extractInstagramId(resolvedUrl),
     };
   }
 
