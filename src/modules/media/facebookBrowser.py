@@ -536,6 +536,182 @@ def cap_diagnostics(summary):
     }
 
 
+RECOVERY_GOTO_TIMEOUT_MS = 20000
+RECOVERY_SETTLE_MS = 6000
+
+
+def is_video_like_node(node):
+    if not isinstance(node, dict):
+        return False
+    typename = str(node.get("__typename", "")).lower()
+    return (
+        "video" in typename
+        or any(key in node for key in VIDEO_KEYS)
+        or any(key in node for key in VIDEO_CONTAINER_KEYS)
+    )
+
+
+def declared_video_id(node):
+    """Return the id a node declares for itself, or None."""
+    for key in ("id", "video_id"):
+        text = normalized_text(node.get(key))
+        if text:
+            return text
+    return None
+
+
+def exact_video_nodes(value, video_id, found):
+    """Find video nodes whose own id or video_id equals video_id exactly."""
+    if isinstance(value, dict):
+        if is_video_like_node(value) and (
+            normalized_text(value.get("id")) == video_id
+            or normalized_text(value.get("video_id")) == video_id
+        ):
+            found.append(value)
+        for child in value.values():
+            exact_video_nodes(child, video_id, found)
+    elif isinstance(value, list):
+        for child in value:
+            exact_video_nodes(child, video_id, found)
+    return found
+
+
+def video_urls_within(node, video_id):
+    """Collect CDN video URLs inside one exact video node.
+
+    Any nested node that declares a different id and looks like a video is
+    a different video (for example a recommended next Reel), so it is
+    skipped entirely rather than mined for URLs.
+    """
+    ordered = {key: [] for key in VIDEO_KEYS}
+
+    def walk(value, is_root=False):
+        if isinstance(value, list):
+            for child in value:
+                walk(child)
+            return
+        if not isinstance(value, dict):
+            return
+        if not is_root and is_video_like_node(value):
+            own = declared_video_id(value)
+            if own and own != video_id:
+                return
+        for key in VIDEO_KEYS:
+            url = valid_media_url(value.get(key))
+            if url and url not in ordered[key]:
+                ordered[key].append(url)
+        for child in value.values():
+            walk(child)
+
+    walk(node, is_root=True)
+    urls = []
+    for key in VIDEO_KEYS:
+        for url in ordered[key]:
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
+def collect_exact_video(payloads, video_id):
+    """Return a single verified video attachment for exactly video_id."""
+    nodes = []
+    for payload in payloads:
+        exact_video_nodes(payload, video_id, nodes)
+    urls = []
+    creator = None
+    for node in nodes:
+        for url in video_urls_within(node, video_id):
+            if url not in urls:
+                urls.append(url)
+        creator = creator or creator_from_root(node)
+    if not urls:
+        return [], None
+    attachment = {
+        "mediaId": video_id,
+        "type": "video",
+        "url": urls[0],
+        "order": 0,
+    }
+    if len(urls) > 1:
+        attachment["fallbackUrls"] = urls[1:5]
+    return [attachment], creator
+
+
+def verified_route_video_ids(roots, target_ids):
+    """Route video ids that are also identities of the opened post itself."""
+    return [vid for vid in route_video_ids(roots) if vid in target_ids]
+
+
+def load_exact_video_page(playwright, cookies, video_id):
+    """Open Facebook's own page for one video id and return its payloads.
+
+    Raises unless the opened page still identifies as exactly that video.
+    """
+    payloads = []
+    browser = playwright.chromium.launch(**chromium_launch_kwargs(playwright))
+    try:
+        context = browser.new_context(
+            viewport={"width": 1280, "height": 1600},
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 Chrome/131 Safari/537.36"
+            ),
+            locale="en-US",
+        )
+        context.add_cookies(cookies)
+        page = context.new_page()
+
+        def record_response(response):
+            try:
+                content_type = response.headers.get("content-type", "").lower()
+                if "/api/graphql" not in response.url and "json" not in content_type:
+                    return
+                payloads.extend(parse_json_text(response.text()))
+            except Exception:
+                pass
+
+        page.on("response", record_response)
+        url = f"https://www.facebook.com/reel/{video_id}/"
+        page.goto(url, wait_until="domcontentloaded", timeout=RECOVERY_GOTO_TIMEOUT_MS)
+        page.wait_for_timeout(RECOVERY_SETTLE_MS)
+        opened = page_identity_urls(page)
+        lowered = (page.url or "").lower()
+        if "/login" in lowered or "/checkpoint" in lowered:
+            raise RuntimeError("login")
+        if not any(video_id in identities_from_url(value) for value in opened):
+            raise RuntimeError("identity")
+        for text in page.locator('script[type="application/json"]').all_text_contents():
+            payloads.extend(parse_json_text(text))
+        return payloads, page.url
+    finally:
+        browser.close()
+
+
+def recover_exact_video(roots, target_ids, payloads, cookies, open_page):
+    """Try to recover the post's own video by its verified video id.
+
+    Returns (attachments, creator, final_url, status). attachments is empty
+    unless a video node whose own id equals the verified id carried CDN URLs.
+    """
+    video_ids = verified_route_video_ids(roots, target_ids)
+    if not video_ids:
+        return [], None, None, "no-verified-video-id"
+    video_id = video_ids[0]
+    attachments, creator = collect_exact_video(payloads, video_id)
+    if attachments:
+        return attachments, creator, None, "same-page"
+    try:
+        extra_payloads, opened_url = open_page(video_id)
+    except Exception as error:
+        message = str(error)
+        reason = message if message in ("login", "identity") else type(error).__name__
+        return [], None, None, "reel-page-failed:" + reason
+    attachments, creator = collect_exact_video(extra_payloads, video_id)
+    if attachments:
+        return attachments, creator, opened_url, "reel-page"
+    return [], None, None, "reel-page-no-video"
+
+
 def main():
     if len(sys.argv) < 2:
         raise RuntimeError("Facebook URL is required")
@@ -642,12 +818,40 @@ def main():
             "Matched Facebook identity but no parent story contained verified attachments; "
             "candidate key shapes=" + json.dumps(shapes, separators=(",", ":"))
         )
+        def open_page(video_id):
+            with sync_playwright() as recovery_playwright:
+                return load_exact_video_page(recovery_playwright, cookies, video_id)
+
+        try:
+            recovered, recovered_creator, recovered_url, recovery_status = recover_exact_video(
+                roots, target_ids, payloads, cookies, open_page
+            )
+        except Exception as error:
+            recovered, recovered_creator, recovered_url = [], None, None
+            recovery_status = "error:" + type(error).__name__
+
+        if recovered:
+            # Only a video node whose own id equals a verified identity of
+            # the opened post can reach this point; see recover_exact_video.
+            print(PREFIX + json.dumps({
+                "finalUrl": recovered_url or final_url,
+                "targetIds": sorted(target_ids),
+                "matchScore": 120,
+                "cookieCount": len(cookies),
+                "cookieHealth": cookie_health,
+                "creator": recovered_creator,
+                "attachments": recovered,
+                "recoveredVia": "exact-video-id:" + recovery_status,
+            }, separators=(",", ":")))
+            return
+
         try:
             diagnostics = no_attachment_diagnostics(
                 roots, target_ids, payloads, final_url, page_html, payload_sources
             )
         except Exception as error:
             diagnostics = {"diagnosticsError": type(error).__name__}
+        diagnostics["exactVideoRecovery"] = recovery_status
         raise NoAttachmentError(message, diagnostics)
 
     print(PREFIX + json.dumps({

@@ -598,6 +598,9 @@ async function runFacebookBrowser(url, jobDir, cookiesPath) {
     matchScore: Number.isFinite(Number(result.matchScore)) ? Number(result.matchScore) : 0,
     attachmentCandidateCount: Array.isArray(result.attachments) ? result.attachments.length : 0,
     allowedAttachmentCount: attachments.length,
+    ...(typeof result.recoveredVia === "string" && /^exact-video-id:[a-z-]+$/.test(result.recoveredVia)
+      ? { recoveredVia: result.recoveredVia }
+      : {}),
   }));
 
   if (!attachments.length) {
