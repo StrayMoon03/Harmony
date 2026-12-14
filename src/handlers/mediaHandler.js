@@ -40,6 +40,10 @@ const {
   findInstagramPreviewUrl,
 } = require("../modules/media/instagram");
 const {
+  isInstagramShareLink,
+  resolveInstagramShareUrl,
+} = require("../modules/media/instagramShare");
+const {
   findFacebookLinks,
   extractFacebookId,
   isFacebookShareAlias,
@@ -535,21 +539,36 @@ async function processMediaMessage(message, lifecycle, tiktokTimingRef) {
   // =========================
 
   if (instagramLinks.length > 0) {
-    const originalUrl = instagramLinks[0];
-    const mediaId = extractInstagramId(originalUrl);
-
-    if (!mediaId) {
-      console.warn(
-        "Could not extract Instagram media id from:",
-        originalUrl
-      );
-      return;
-    }
-
+    let originalUrl = instagramLinks[0];
+    let mediaId = extractInstagramId(originalUrl);
     const platform = "instagram";
     let info = null;
 
     try {
+      // Share links (instagram.com/share/...) carry a code that is not the
+      // post shortcode. Resolve them logged-out to the real /reel/ or /p/
+      // URL so dedupe and every downstream step use the real shortcode.
+      // A failure throws into replyWithHarmonyError like any other failure.
+      if (!mediaId && isInstagramShareLink(originalUrl)) {
+        const shareUrl = originalUrl;
+        originalUrl = await resolveInstagramShareUrl(shareUrl, {
+          signal: lifecycle?.signal || undefined,
+        });
+        mediaId = extractInstagramId(originalUrl);
+        console.log("Instagram share link resolved:", {
+          shareUrl,
+          resolvedUrl: originalUrl,
+        });
+      }
+
+      if (!mediaId) {
+        console.warn(
+          "Could not extract Instagram media id from:",
+          originalUrl
+        );
+        return;
+      }
+
       const existing =
         shareStore.find(platform, mediaId, message.guild?.id ?? null);
 
