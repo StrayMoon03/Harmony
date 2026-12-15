@@ -12,15 +12,16 @@ const { eligibility, operatingDay } = require('./radarInboxEligibility');
 const { primarySource } = require('./radarPresentation');
 const NAMES = { 'sony-info': 'Sony Music Japan', 'youtube-uploads': 'Official Stray Kids YouTube', 'jype-notice': 'JYPE Notice' };
 const LABEL = 'Stray Kids Calendar — Youtiful STAY Discord';
-function config(env = process.env, {preflight=false}={}) {
-  if (env.HARMONY_VISUAL_TRACKER_ENABLED !== 'true' && !(preflight && env.HARMONY_VISUAL_TRACKER_PREFLIGHT_ENABLED==='true')) return null;
-  const c = { environment:env.HARMONY_VISUAL_TRACKER_ENVIRONMENT || 'production', secret: env.HARMONY_VISUAL_TRACKER_SECRET, url: env.HARMONY_VISUAL_TRACKER_IMPORT_URL,
+function config(env = process.env, {preflight=false,publication=false}={}) {
+  const manualOnly=env.HARMONY_VISUAL_TRACKER_ENABLED!=='true' && env.HARMONY_MANUAL_TRACKER_ENABLED==='true';
+  if (!(publication && manualOnly) && env.HARMONY_VISUAL_TRACKER_ENABLED !== 'true' && !(preflight && env.HARMONY_VISUAL_TRACKER_PREFLIGHT_ENABLED==='true')) return null;
+  const c = { manualOnly, environment:env.HARMONY_VISUAL_TRACKER_ENVIRONMENT || 'production', secret: env.HARMONY_VISUAL_TRACKER_SECRET, url: env.HARMONY_VISUAL_TRACKER_IMPORT_URL,
     context: env.HARMONY_TRACKER_CONTEXT_GUILD_ID, uid: env.HARMONY_VISUAL_TRACKER_OWNER_UID,
     actor: env.HARMONY_VISUAL_TRACKER_OWNER_DISCORD_ID, channel: env.HARMONY_VISUAL_TRACKER_CALENDAR_CHANNEL_ID,
     key: env.HARMONY_TRACKER_BRIDGE_SIGNING_KEY_PEM };
   if (!c.secret || c.secret.length < 32 || !c.uid || !c.key || ![c.context, c.actor, ...(preflight?[]:[c.channel])].every(x => /^\d{17,20}$/.test(x || ''))) throw new Error('visual_tracker_configuration_incomplete');
   if(!['production','test'].includes(c.environment)) throw new Error('invalid_environment');
-  protocol.endpoint(c.url);
+  if (!manualOnly) protocol.endpoint(c.url);
   if (createPrivateKey(c.key).asymmetricKeyType !== 'ed25519') throw new Error('invalid_signing_key');
   return c;
 }
@@ -134,6 +135,7 @@ async function approve(client, raw, c, {now=new Date()}={}) {
   const body = protocol.parse(raw), hash = protocol.hash(raw);
   if (body.synthetic===true || body.environment!==c.environment || body.schema_version !== protocol.VERSION || body.record_type !== 'tracker_calendar_approval' || body.ownerUid !== c.uid ||
       !/^web-[a-z0-9_-]{1,90}$/.test(body.discovery_id || '') || !Number.isSafeInteger(body.revision) || body.revision < 1 || !['publish','cancel','keep'].includes(body.action)) throw new Error('invalid_approval');
+  if (c.manualOnly && (body.radarGuildId!==undefined || body.radarDiscoveryId!==undefined || body.sourceHash!==undefined)) throw new Error('manual_publication_only');
   const target = await destination(client, c), key = `visual-approval:${c.context}:${body.discovery_id}:${body.revision}`;
   const prior = inbox.pollCursor(key);
   if (prior) { if (prior.envelope_sha256 !== hash) throw new Error('revision_conflict'); return prior; }
@@ -176,11 +178,17 @@ async function approve(client, raw, c, {now=new Date()}={}) {
       { discoveryId: body.discovery_id, revision: body.revision, eventHash: body.expectedEventHash, assertSourceCurrent }, body.action);
     const event = outcome.record;
     if (event && (event.guild_id !== target.guildId || event.calendar_type !== 'stray_kids')) throw new Error('calendar_target_mismatch');
-    let refreshed=true;
-    try { if (event) await require('./eventSchedulerService').publishMonthlyCalendar(client, target.guildId, 'stray_kids', event.event_date.slice(0, 7)); }
+    let refreshed=true, calendarReference=null;
+    try { if (event) {
+      const published=await require('./eventSchedulerService').publishMonthlyCalendar(client, target.guildId, 'stray_kids', event.event_date.slice(0, 7));
+      const messageId=published?.messageIds?.[0];
+      if (c.manualOnly && !/^\d{17,20}$/.test(messageId || '')) throw new Error('calendar_message_unconfirmed');
+      if (/^\d{17,20}$/.test(messageId || '')) calendarReference={guildId:target.guildId,channelId:target.channelId,messageId,url:`https://discord.com/channels/${target.guildId}/${target.channelId}/${messageId}`};
+    } }
     catch { refreshed=false; }
     const receipt = { environment:c.environment, schema_version: protocol.VERSION, record_type: 'tracker_calendar_receipt', discovery_id: body.discovery_id,
       revision: body.revision, envelope_sha256: hash, outcome: !refreshed ? 'delivered' : body.action === 'cancel' ? 'cancelled' : body.action === 'keep' ? 'retained' : 'published',
+      calendar_reference:calendarReference,
       calendar_published: Boolean(refreshed && event && !event.cancelled_at), calendar_event_id: event?.id || null,
       calendar_event_hash: event ? radar.hash(inbox.linkedEvent(inbox.get(c.context, body.discovery_id))) : null,
       destination: target, processed_at: new Date().toISOString(), discord_refresh: refreshed ? 'confirmed' : 'pending' };
@@ -196,7 +204,7 @@ function handler(client, { env = process.env, now=()=>new Date() } = {}) {
   return async (req, res) => {
     if (!['/tracker-calendar/approve', '/tracker-calendar/destination'].includes(req.url)) return false;
     try {
-      const c = config(env,{preflight:req.url.endsWith('/destination')}); if (!c) { protocol.json(res, 503, { error: 'integration_disabled' }); return true; }
+      const c = config(env,{preflight:req.url.endsWith('/destination'),publication:true}); if (!c) { protocol.json(res, 503, { error: 'integration_disabled' }); return true; }
       const raw = await protocol.read(req);
       if (req.method !== 'POST' || !protocol.verify(c.secret, req.method, req.url, raw, req.headers)) { protocol.json(res, 401, { error: 'unauthorized' }); return true; }
       const m = Math.floor(Date.now()/60000); if (m !== minute) { count=0; minute=m; } if (++count > 30) { protocol.json(res,429,{error:'rate_limited'}); return true; }
