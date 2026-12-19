@@ -32,3 +32,15 @@ The companion receiver uses a separate discovery collection, never an existing e
 In unchanged inspected source, this focused set has three existing Owner Workspace/navigation assertion failures and one SQLite null-prototype assertion failure. Two optional older cross-repository tests skip without their historical fixtures. Compare the candidate against those exact baseline exceptions. The full repository suite was intentionally not rerun for this narrow assignment.
 
 New cases cover label/confirmation safety, original source fidelity, independent flags, persisted retries/database reopen, concurrent export, mismatched acknowledgment, updates, ignored discoveries, bounded excerpts and existing controls. The companion Hub check runs the actual Radar poll through a localhost HTTP receiver using synthetic announcements and asserts zero calendar entries.
+
+## Railway-private discovery transport correction (Q review, 2026-12-19)
+
+Only the dedicated discovery transport accepts this exact additional destination:
+
+`http://youtiful-stay-discoveries.railway.internal:8080/api/radar/discoveries`
+
+The hostname, port and path are pinned in code. Alternate services, public HTTP, IP literals, metadata endpoints, alternate ports, credentials, queries/fragments, trailing slashes and encoded/normalized variants are rejected before signing or network access. Existing HTTPS discovery destinations continue to work. The shared `visualTrackerProtocol` remains unchanged and rejects all HTTP, including this private destination. No calendar/Welcome Pass/legacy receiver transport policy is relaxed.
+
+Railway documents HTTP inside its WireGuard-encrypted project/environment private mesh. Do not create a public domain/TCP proxy for this service. This code validates the configured destination; actual private DNS, network isolation and receiver reachability remain deployment checks and were not tested against a live Railway service. HMAC, five-minute timestamp validation, signed acknowledgment validation, redirects disabled, 15-second request timeout, size limits, persisted retries/backoff and duplicate protection remain required.
+
+Tests: `node --test test/radarDiscovery.test.js test/radarDiscoveryTransport.test.js test/visualTracker.test.js test/manualTrackerCalendar.test.js`. The companion Hub cross-repository test now exercises the exact pinned private URL through an injected localhost test network, without live DNS or production traffic. Firebase server authentication remains an activation blocker; see the companion Hub authentication review. No Cloud/IAM resources or production variables changed.
