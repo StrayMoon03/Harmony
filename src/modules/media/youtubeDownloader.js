@@ -122,6 +122,8 @@ async function downloadYouTubeMedia(url) {
       "HARMONY_DURATION:%(duration)s",
       "--print",
       "HARMONY_CREATOR:%(uploader)s",
+      "--print",
+      "HARMONY_LIVE:%(live_status)s",
     ];
 
     const { stdout: inspectStdout } = await runYtDlp(
@@ -155,6 +157,36 @@ async function downloadYouTubeMedia(url) {
       inspectCreatorValue !== "None"
         ? inspectCreatorValue
         : null;
+
+    const liveLine = inspectLines.find((line) =>
+      line.startsWith("HARMONY_LIVE:")
+    );
+    const liveStatus = liveLine
+      ? liveLine.slice("HARMONY_LIVE:".length).trim().toLowerCase()
+      : "";
+
+    // An in-progress livestream has no finished file to download, and yt-dlp
+    // would keep recording it until the timeout. Keep the original preview,
+    // the same way upcoming live events and long videos already do.
+    if (liveStatus === "is_live") {
+      console.log(
+        "YouTube livestream in progress; using YouTube streaming preview."
+      );
+      await fs.rm(jobDir, {
+        recursive: true,
+        force: true,
+      });
+      return {
+        files: [],
+        rawDir: null,
+        platform: "youtube",
+        creator: inspectCreator,
+        linkOnly: true,
+        linkOnlyReason: "active-live",
+        durationSeconds: null,
+        ...(authFailure ? { socialAuthFailureKind: authFailure.kind, socialAuthFailureCategory: authFailure.category } : {}),
+      };
+    }
 
     if (
       Number.isFinite(durationSeconds) &&
@@ -283,7 +315,7 @@ async function downloadYouTubeMedia(url) {
 function shouldKeepOriginalYouTubePreview(downloadResult) {
   return Boolean(
     downloadResult?.linkOnly &&
-    ["long-video", "upcoming-live", "download-unavailable"].includes(
+    ["long-video", "upcoming-live", "active-live", "download-unavailable"].includes(
       downloadResult.linkOnlyReason
     )
   );
