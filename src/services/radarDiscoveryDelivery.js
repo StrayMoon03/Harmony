@@ -1,5 +1,6 @@
 const crypto=require('node:crypto');
 const protocol=require('./visualTrackerProtocol');
+const transport=require('./radarDiscoveryTransport');
 const radar=require('../stores/radarStore');
 const inbox=require('../stores/trackerWorkspaceStore');
 const {primarySource}=require('./radarPresentation');
@@ -10,7 +11,7 @@ function config(env=process.env){
   if(env.HARMONY_RADAR_DISCOVERY_ENABLED!=='true')return null;
   const c={secret:env.HARMONY_RADAR_DISCOVERY_SECRET,guild:env.HARMONY_RADAR_DISCOVERY_GUILD_ID,url:env.HARMONY_RADAR_DISCOVERY_URL,environment:env.HARMONY_RADAR_DISCOVERY_ENVIRONMENT||'production'};
   if(typeof c.secret!=='string'||c.secret.length<32||!/^\d{17,20}$/.test(c.guild)||!['production','test'].includes(c.environment))throw Error('discovery_configuration_incomplete');
-  const u=protocol.endpoint(c.url);if(u.pathname!=='/api/radar/discoveries')throw Error('invalid_discovery_endpoint');
+  transport.endpoint(c.url);
   return c;
 }
 function validAck(c,ack,state,id){
@@ -45,7 +46,7 @@ async function exportDiscoveries(guild,{env=process.env,fetchImpl=fetch,now=new 
       }
       inbox.savePollCursor(cursor,{last:d.id});
       try{
-        const ack=await protocol.post(c.url,state.raw,c.secret,fetchImpl);
+        const ack=await transport.post(c.url,state.raw,c.secret,fetchImpl);
         if(!validAck(c,ack,state,`radar-${guild}-${d.id}`))throw Error('invalid_discovery_ack');
         inbox.savePollCursor(key,{...state,delivered:true,error:null,nextAttemptAt:0});
       }catch{
