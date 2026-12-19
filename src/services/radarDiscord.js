@@ -9,7 +9,7 @@ const { submitCalendarCandidate, localToUtc, validTimezone, refreshConfiguredSch
 const calendarStore = require("../stores/eventSchedulerStore");
 const { calendarPrefill, validDate } = require("./radarCalendarPrefill");
 
-const { contentLabel } = require("./radarContent");
+const { discoveryLabel } = require("./radarDiscoveryPresentation");
 const presentation = require("./radarPresentation");
 const { channelView, sourceUrl, compactTiming } = require("./radarChannelPresentation");
 const translation = require("./radarTranslationService");
@@ -33,13 +33,15 @@ function payload(discovery, sources, options = {}) {
     new ButtonBuilder().setCustomId("harmony-radar:translate:" + discovery.id).setLabel(
       view.language === "Translation pending" ? "Translating…" : "Translate to English")
       .setStyle(ButtonStyle.Secondary).setDisabled(view.language === "Translation pending"));
+  const preliminary = discoveryLabel(source);
   const card = channelView(discovery, source, view, currentTranslation, options.now);
   if (card.url) controls.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Original Source").setURL(card.url));
   const embed = new EmbedBuilder().setTitle(card.title).setAuthor({ name: "🔎 RADAR" })
     .setColor(discovery.review_state === "Watching" ? 0xfee75c : 0x5865f2)
     .addFields(...compactTiming(discovery, source),
-      { name: "Category", value: presentation.cardText(contentLabel(discovery, source), 80), inline: true },
+      { name: "Category", value: preliminary.label + " · " + preliminary.status, inline: true },
       { name: "Source", value: card.source });
+  if (view.translated && source?.title) embed.addFields({name:'Original Announcement',value:presentation.clip(require('discord.js').escapeMarkdown(source.title),1000)});
   if (discovery.handoff_result) {
     // Keep a successfully handled card until the owner explicitly removes it.
     controls.components.splice(0, 3);
