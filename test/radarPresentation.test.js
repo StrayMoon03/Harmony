@@ -636,10 +636,11 @@ test("Radar label and English announcement lead without technical review metadat
   const embed = discord.payload(discovery, store.supportingSources(discovery.id), { translation: { status: "ready", provider: "azure", translated_title: "HAN announces a new song", translated_summary: "Release date: November 20. Track List 01. Song" } }).embeds[0].toJSON();
   assert.equal(embed.author.name, "🔎 RADAR");
   assert.equal(embed.title, "HAN announces a new song");
+  assert.equal(embed.fields.find(f => f.name === "Original Announcement").value, "HAN 新曲リリース");
   assert.equal(embed.description, undefined);
   assert.equal(embed.fields.find(f => f.name === "Date").value, "Release: Nov 20, 2026");
   assert.equal(embed.fields.find(f => f.name === "Source").value, "Sony Music Japan");
-  assert.deepEqual(embed.fields.map(f => f.name), ["Date", "Time", "Category", "Source"]);
+  assert.deepEqual(embed.fields.map(f => f.name), ["Date", "Time", "Category", "Source", "Original Announcement"]);
   assert.equal(embed.footer, undefined);
 });
 test("foreign fallback is compact and distinguishes not configured, pending and failure", () => {
