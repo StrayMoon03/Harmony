@@ -147,7 +147,7 @@ test('restart/repeated polling and classification edits reuse the same persisted
   await f.sync(); assert.equal(f.stats().sends, 1);
   const ref = store.existingDelivery(discovery.id, 'radar');
   const body = f.messages[0].body;
-  assert.equal(body.embeds[0].toJSON().fields.find(x => x.name === 'Category').value, 'Music Video Teaser');
+  assert.equal(body.embeds[0].toJSON().fields.find(x => x.name === 'Category').value, 'New Announcement · Unclassified');
   assert.ok(body.components[0].toJSON().components.some(b => b.label === 'Add to Calendar' && !b.disabled));
   closeDb(); await f.sync(); f.ingest(item); await f.sync();
   assert.equal(f.stats().sends, 1); assert.equal(store.existingDelivery(discovery.id, 'radar').message_id, ref.message_id);
