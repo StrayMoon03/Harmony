@@ -109,7 +109,7 @@ function channelView(discovery, source, view, translation, now = new Date()) {
   const state = [({ Watching: 'Watching for details', Ignored: 'Ignored', Resolved: 'Resolved' })[discovery.review_state],
     handoff?.kind === 'event' ? 'Linked to existing calendar event' : discovery.calendar_candidate_id ? 'Sent for calendar review' : null].filter(Boolean).join(' · ');
   const language = view.translated ? 'Machine translated to English' : view.language === 'English translation available on request' ? null : view.language;
-  return { title: cardText(selected.title, 256) || cardText(`${sourceName(source)} announcement`, 256),
+  return { title: clip(require('discord.js').escapeMarkdown(view.translated ? selected.title : source?.title || discovery.title || ''), 256) || cardText(`${sourceName(source)} announcement`, 256),
     description: '**What this is:**\n' + selected.summary + (language ? '\n\n*' + language + '*' : ''),
     source: cardText(sourceName(source), 100), url: sourceUrl(source),
     timing: clip(calendarDetails(discovery, source, now), 1000), published: published ? readableDate(published) : null, state };
