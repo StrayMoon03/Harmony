@@ -536,6 +536,36 @@ def cap_diagnostics(summary):
     }
 
 
+def public_permalink_from_login_wall(value):
+    """Map a story.php login redirect to the same post's /posts/ permalink.
+
+    Facebook sends logged-out visitors from story.php links to its login page
+    even when the post is public. /<owner id>/posts/<story id> names the same
+    post and opens without a login. Returns None for any other URL.
+    """
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower()
+        if host != "facebook.com" and not host.endswith(".facebook.com"):
+            return None
+        if not re.match(r"^/login(?:[./]|$)", parsed.path, re.I):
+            return None
+        story = urlparse(parse_qs(parsed.query).get("next", [""])[0])
+        story_host = (story.hostname or "").lower()
+        if story_host != "facebook.com" and not story_host.endswith(".facebook.com"):
+            return None
+        if story.path.rstrip("/").lower() != "/story.php":
+            return None
+        query = parse_qs(story.query)
+        story_id = query.get("story_fbid", [""])[0]
+        owner_id = query.get("id", [""])[0]
+    except Exception:
+        return None
+    if not NUMERIC_ID.match(story_id) or not NUMERIC_ID.match(owner_id):
+        return None
+    return f"https://www.facebook.com/{owner_id}/posts/{story_id}"
+
+
 def main():
     if len(sys.argv) < 2:
         raise RuntimeError("Facebook URL is required")
@@ -579,7 +609,18 @@ def main():
 
             page.on("response", record_response)
             page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(8000)
+            permalink = public_permalink_from_login_wall(page.url)
+            if permalink:
+                # The session was just refused, so open the permalink logged
+                # out. Its post data is in the initial HTML, so a shorter
+                # settle keeps the extra page load inside Harmony's 20-second
+                # retrieval cutoff.
+                payloads.clear()
+                payload_sources["response"] = 0
+                context.clear_cookies()
+                identity_urls.append(permalink)
+                page.goto(permalink, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(4000 if permalink else 8000)
             page.mouse.wheel(0, 500)
             page.wait_for_timeout(2500)
             final_url = page.url

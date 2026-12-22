@@ -137,5 +137,37 @@ class FacebookNoAttachmentDiagnosticsTests(unittest.TestCase):
         self.assertEqual(error.diagnostics, {"a": 1})
 
 
+class FacebookLoginWallPermalinkTests(unittest.TestCase):
+    def permalink(self, url):
+        return facebook_browser.public_permalink_from_login_wall(url)
+
+    def test_maps_a_story_login_redirect_to_the_same_posts_permalink(self):
+        # Shape of the redirect behind Harmony-Errors #508.
+        self.assertEqual(
+            self.permalink(
+                "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com"
+                "%2Fstory.php%3Fstory_fbid%3D1575255414706710%26id%3D100066667992278"
+                "%26rdid%3Dabc&rdid=abc"
+            ),
+            "https://www.facebook.com/100066667992278/posts/1575255414706710",
+        )
+
+    def test_ignores_every_other_page(self):
+        story = "%2Fstory.php%3Fstory_fbid%3D1575255414706710%26id%3D100066667992278"
+        for url in (
+            "https://www.facebook.com/reel/1201542329482447/",
+            "https://www.facebook.com/login/",
+            "https://www.facebook.com/checkpoint/?next=https%3A%2F%2Fwww.facebook.com" + story,
+            "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fgroups%2F12345%2Fposts%2F67890",
+            "https://www.facebook.com/login/?next=https%3A%2F%2Fexample.com" + story,
+            "https://notfacebook.com/login/?next=https%3A%2F%2Fwww.facebook.com" + story,
+            "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fstory.php%3Fstory_fbid%3Dpfbid0abc%26id%3D100066667992278",
+            "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fstory.php%3Fstory_fbid%3D1575255414706710",
+            "",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(self.permalink(url))
+
+
 if __name__ == "__main__":
     unittest.main()
