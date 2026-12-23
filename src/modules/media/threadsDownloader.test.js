@@ -165,6 +165,27 @@ test("runs share alias resolution attempts concurrently", async (t) => {
   assert.equal(peakInFlight, 4);
 });
 
+test("asks again when a share link first returns no redirect", async (t) => {
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  let calls = 0;
+  global.fetch = async () => {
+    calls += 1;
+    return calls <= 4
+      ? new Response(null, { status: 500 })
+      : new Response(null, {
+          status: 302,
+          headers: { location: "https://www.threads.com/@chosen.4000/post/REAL123" },
+        });
+  };
+
+  assert.equal(
+    await resolveThreadsShareRedirect("https://www.threads.com/share/ALIAS/", { retryDelayMs: 0 }),
+    "https://www.threads.com/@chosen.4000/post/REAL123"
+  );
+  assert.equal(calls, 8);
+});
+
 function openGraphPage({
   url,
   description = "A year ago, Minsung skipped dinner.",
