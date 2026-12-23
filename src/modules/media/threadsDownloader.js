@@ -636,57 +636,68 @@ function exactThreadsPostUrl(raw, baseUrl) {
   }
 }
 
-async function resolveThreadsShareRedirect(url) {
+async function resolveThreadsShareRedirect(url, { rounds = 2, retryDelayMs = 1000 } = {}) {
   const userAgents = [
     "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
     "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
   ];
 
-  const attempts = userAgents.flatMap((userAgent) =>
-    ["HEAD", "GET"].map(async (method) => {
-      try {
-        const response = await fetch(url, {
-          method,
-          redirect: "manual",
-          headers: {
-            "User-Agent": userAgent,
-            Accept: "text/html,application/xhtml+xml",
-          },
-          signal: AbortSignal.timeout(3000),
-        });
-        const location = response.headers.get("location");
-        const redirectUrl = location
-          ? exactThreadsPostUrl(location, url)
-          : null;
-        if (redirectUrl) {
-          console.log("Threads share redirect resolved:", {
-            finalPath: new URL(redirectUrl).pathname,
+  // Threads can answer a working share link with no redirect, so ask one more
+  // time before giving up on the post's identity.
+  for (let round = 1; round <= rounds; round += 1) {
+    const statuses = [];
+    const attempts = userAgents.flatMap((userAgent) =>
+      ["HEAD", "GET"].map(async (method) => {
+        try {
+          const response = await fetch(url, {
+            method,
+            redirect: "manual",
+            headers: {
+              "User-Agent": userAgent,
+              Accept: "text/html,application/xhtml+xml",
+            },
+            signal: AbortSignal.timeout(3000),
           });
-          return redirectUrl;
-        }
-
-        if (method === "GET" && response.ok) {
-          const html = await response.text();
-          const ogUrl = metaContent(decodePageText(html), "og:url");
-          const canonicalUrl = exactThreadsPostUrl(ogUrl, url);
-          if (canonicalUrl) {
-            console.log("Threads share OG identity resolved:", {
-              finalPath: new URL(canonicalUrl).pathname,
+          statuses.push(response.status);
+          const location = response.headers.get("location");
+          const redirectUrl = location
+            ? exactThreadsPostUrl(location, url)
+            : null;
+          if (redirectUrl) {
+            console.log("Threads share redirect resolved:", {
+              finalPath: new URL(redirectUrl).pathname,
             });
-            return canonicalUrl;
+            return redirectUrl;
           }
+
+          if (method === "GET" && response.ok) {
+            const html = await response.text();
+            const ogUrl = metaContent(decodePageText(html), "og:url");
+            const canonicalUrl = exactThreadsPostUrl(ogUrl, url);
+            if (canonicalUrl) {
+              console.log("Threads share OG identity resolved:", {
+                finalPath: new URL(canonicalUrl).pathname,
+              });
+              return canonicalUrl;
+            }
+          }
+        } catch {
+          console.warn(`Threads share ${method} resolution attempt failed.`);
         }
-      } catch {
-        console.warn(`Threads share ${method} resolution attempt failed.`);
-      }
 
-      return null;
-    })
-  );
+        return null;
+      })
+    );
 
-  const results = await Promise.all(attempts);
-  const resolved = results.find(Boolean);
-  if (resolved) return resolved;
+    const results = await Promise.all(attempts);
+    const resolved = results.find(Boolean);
+    if (resolved) return resolved;
+
+    console.warn("Threads share link did not resolve to a post.", { round, statuses });
+    if (round < rounds) {
+      await require("node:timers/promises").setTimeout(retryDelayMs);
+    }
+  }
 
   return null;
 }
