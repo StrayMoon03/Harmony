@@ -166,7 +166,7 @@ test('normal sync enriches the SAME card, preserves cached translation/decisions
  const again=f.ingest({...item,metadata:{...common.timingContent('<h2>Broadcast (KST)</h2><table><tr><td>2026년12월5일</td><td>오후 8시30분</td></tr></table>')}});
  assert.equal(again.id,d.id);await f.sync();await f.sync();
  assert.equal(f.messages.length,1);assert.equal(f.messages[0].id,messageId);
- const embed=f.messages[0].body.embeds[0].toJSON();assert.deepEqual(embed.fields.map(f=>f.name),['Date','Time','Category','Source']);
+ const embed=f.messages[0].body.embeds[0].toJSON();assert.deepEqual(embed.fields.map(f=>f.name),['Date','Time','Category','Source','Original Announcement']);
  assert.match(embed.fields[0].value,/Dec 5, 2026/);assert.match(embed.fields[1].value,/8:30 PM KST/);assert.match(embed.fields[1].value,/6:30 AM EST/);
  assert.equal(embed.description,undefined);assert.equal(store.getDiscovery(f.guildId,d.id).review_state,'Watching');
  assert.equal(store.supportingSources(d.id)[0].id,original.id);assert.equal(store.supportingSources(d.id)[0].summary,item.summary);

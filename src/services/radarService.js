@@ -93,6 +93,9 @@ async function pollRadar(client, guildId, options = {}) {
       if (adapter) results.push(await pollSource(source, adapter, options));
     }));
     await exportTracker();
+    // Independent opt-in discovery transport. Never suppresses Discord or enables publication.
+    try { await require('./radarDiscoveryDelivery').exportDiscoveries(guildId, options); }
+    catch { console.warn('[radar-discovery] configuration_or_delivery_failed; existing Radar retained'); }
     if (client) {
       // Separate delivery failure from provider polling and retain all observations.
       const { syncRadarChannel } = require("./radarDiscord");
