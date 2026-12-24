@@ -30,7 +30,6 @@ function getDb() {
  * @param {import("node:sqlite").DatabaseSync} database
  */
 function migrate(database) {
-  require("./radarSchema").migrateRadar(database);
   require("./eventRoomLinkSchema").migrateEventRoomLinks(database);
   require("./concertCountdownSchema").migrateCountdowns(database);
   database.exec(`
@@ -584,43 +583,6 @@ function migrate(database) {
       updated_at                 TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS tracker_workspace_inbox (
-      context_guild_id    TEXT NOT NULL,
-      discovery_id        TEXT NOT NULL,
-      revision            INTEGER NOT NULL,
-      envelope_sha256     TEXT NOT NULL,
-      tracker_page_id     TEXT NOT NULL,
-      status              TEXT NOT NULL DEFAULT 'waiting'
-                          CHECK (status IN ('waiting', 'published', 'cancelled')),
-      event_json          TEXT NOT NULL,
-      envelope_json       TEXT NOT NULL,
-      imported_at         TEXT NOT NULL,
-      updated_at          TEXT NOT NULL,
-      calendar_event_id   INTEGER,
-      PRIMARY KEY (context_guild_id, discovery_id)
-    );
-
-    -- Immutable per-revision hashes/receipts outlive newer inbox revisions and
-    -- process restarts. Delivery retry state never drives calendar publication.
-    CREATE TABLE IF NOT EXISTS tracker_bridge_receipts (
-      context_guild_id TEXT NOT NULL,
-      discovery_id TEXT NOT NULL,
-      revision INTEGER NOT NULL,
-      envelope_sha256 TEXT NOT NULL,
-      outcome TEXT NOT NULL,
-      processed_at TEXT NOT NULL,
-      receipt_json TEXT,
-      uploaded_at TEXT,
-      PRIMARY KEY(context_guild_id, discovery_id, revision)
-    );
-    CREATE TABLE IF NOT EXISTS tracker_bridge_poll_state (
-      receiver_id TEXT PRIMARY KEY,
-      cursor_json TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_tracker_workspace_waiting
-      ON tracker_workspace_inbox (context_guild_id, status, updated_at);
-
     CREATE INDEX IF NOT EXISTS idx_calendar_candidates_review
       ON calendar_candidates (guild_id, status, created_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_calendar_candidates_url
@@ -823,12 +785,6 @@ function migrate(database) {
   }
   if (!settingColumns.has("reconciliation_channel_id")) {
     database.exec("ALTER TABLE calendar_settings ADD COLUMN reconciliation_channel_id TEXT");
-  }
-  if (!settingColumns.has("owner_workspace_channel_id")) {
-    database.exec("ALTER TABLE calendar_settings ADD COLUMN owner_workspace_channel_id TEXT");
-  }
-  if (!settingColumns.has("owner_workspace_message_id")) {
-    database.exec("ALTER TABLE calendar_settings ADD COLUMN owner_workspace_message_id TEXT");
   }
 
   const welcomePassSettingColumns = new Set(

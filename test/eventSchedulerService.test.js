@@ -486,8 +486,8 @@ test("manager panels stay scoped to their calendar", () => {
   assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:community:findnative"));
   assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:community:birthdays"));
   assert.ok(!communityRows.some((button) => button.custom_id.includes(":discovery-")));
-  assert.ok(strayRows.some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
-  assert.ok(communityRows.some((button) => button.custom_id === "harmony-manager:owner:open:community"));
+  assert.ok(!strayRows.some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
+  assert.ok(!communityRows.some((button) => button.custom_id === "harmony-manager:owner:open:community"));
   assert.match(managerPanelContent("community"), /Discord Scheduled Event reconciliation/);
   assert.deepEqual(managerPanelPayload("community", "manager-panel-test").allowedMentions, { parse: [] });
   assert.equal(managerPanelPayload("community", "manager-panel-test").content, managerPanelContent("community"));
@@ -719,7 +719,7 @@ test("edit event keeps friendly category changes and editable links", async () =
   });
   const edit = fakeInteraction({ customId: "harmony-manager:stray_kids:edit", kind: "button", guildId });
   await handleEventSchedulerInteraction(edit);
-  assert.equal(edit.responses[0].type, "reply");
+  assert.equal(edit.responses[0].type, "deferReply");
 
   const select = fakeInteraction({ customId: "harmony-manager:stray_kids:editselect", kind: "select", guildId, values: [String(eventId)] });
   await handleEventSchedulerInteraction(select);
@@ -963,7 +963,7 @@ test("startup refresh updates only already-configured manager panels", async () 
   const updated = await control.messages.fetch(beforeIds[0]);
   assert.match(updated.payload.content, /STRAY KIDS SCHEDULE MANAGER/);
   assert.deepEqual(updated.payload.embeds, []);
-  assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
+  assert.ok(!updated.payload.components.flatMap((row) => row.toJSON().components)
     .some((button) => button.custom_id === "harmony-manager:owner:open:stray_kids"));
   assert.ok(updated.payload.components.flatMap((row) => row.toJSON().components)
     .some((button) => button.custom_id === "harmony-manager:stray_kids:candidate-inbox"));
@@ -1004,7 +1004,7 @@ test("manager setup and startup refresh clear stale Owner Calendar embeds withou
     assert.deepEqual(message.payload.embeds, []);
     assert.match(message.payload.content, new RegExp(calendarType === "stray_kids" ? "STRAY KIDS SCHEDULE MANAGER" : "YOUTIFUL STAYS SCHEDULE MANAGER"));
     const ids = message.payload.components.flatMap((row) => row.toJSON().components.map((button) => button.custom_id));
-    for (const action of ["add", "view", "edit", "cancel", "owner:open:" + calendarType]) {
+    for (const action of ["add", "view", "edit", "cancel"]) {
       const customId = action.startsWith("owner:") ? `harmony-manager:${action}` : `harmony-manager:${calendarType}:${action}`;
       assert.ok(ids.includes(customId), `missing ${customId}`);
     }
@@ -1189,7 +1189,7 @@ test("manager Add Event refreshes publication and View Preview uses one acknowle
 
   const edit = fakeInteraction({ customId: "harmony-manager:stray_kids:edit", kind: "button", guildId, client });
   await handleEventSchedulerInteraction(edit);
-  const editOptions = edit.responses[0].payload.components[0].toJSON().components[0].options;
+  const editOptions = edit.responses.find(response => ["reply", "editReply"].includes(response.type)).payload.components[0].toJSON().components[0].options;
   const editOption = editOptions.find((option) => option.label.includes("Bang Chan's 29th Birthday"));
   assert.ok(editOption);
   assert.match(editOption.label, /Bang Chan's 29th Birthday/);
@@ -1198,7 +1198,7 @@ test("manager Add Event refreshes publication and View Preview uses one acknowle
 
   const cancel = fakeInteraction({ customId: "harmony-manager:stray_kids:cancel", kind: "button", guildId, client });
   await handleEventSchedulerInteraction(cancel);
-  const cancelOptions = cancel.responses[0].payload.components[0].toJSON().components[0].options;
+  const cancelOptions = cancel.responses.find(response => ["reply", "editReply"].includes(response.type)).payload.components[0].toJSON().components[0].options;
   const cancelOption = cancelOptions.find((option) => option.label.includes("Bang Chan's 29th Birthday"));
   assert.ok(cancelOption);
   assert.match(cancelOption.label, /Bang Chan's 29th Birthday/);

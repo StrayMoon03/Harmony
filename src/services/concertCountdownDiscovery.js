@@ -1,10 +1,14 @@
 "use strict";
-// Private, read-only source checks. Reuse Radar's bounded readers, never its delivery path.
+// Private, read-only Countdown source checks; independent of event discovery.
 const { createHash } = require("node:crypto");
-const adapters = [require("./radarSources/jypeNotice"), require("./radarSources/sonyInfo")];
-const { workBudget } = require("./radarSources/common");
+const adapters = [require("./concertCountdownSources/jypeNotice"), require("./concertCountdownSources/sonyInfo")];
+const { workBudget } = require("./concertCountdownSources/common");
 const tour = require("./concertTourCalendar");
-const { validDate } = require("./radarCalendarPrefill");
+function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value || "") &&
+    Number.isFinite(Date.parse(value + "T00:00:00Z")) &&
+    new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+}
 const { normalize, locationEvidence } = require("./concertTourIdentity");
 const jobs = new Map(), next = new Map(), cursors = new Map();
 function suggestions(item, locations) {

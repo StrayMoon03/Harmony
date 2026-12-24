@@ -1,5 +1,4 @@
 const communityAuth = require('./communityEventAuthorization');
-const calendarReview = require("./calendarReviewPresentation");
 const {
   PermissionFlagsBits,
   ActionRowBuilder,
@@ -248,16 +247,23 @@ function splitDescriptionAndLink(value) {
   return { description: description || null, link };
 }
 
-function managerEventSelect(calendarType, action, events) {
+function managerEventSelect(calendarType, action, events, page = null) {
+  const pageIndex = page === null ? 0 : Math.min(Math.max(0, page), Math.max(0, Math.ceil(events.length / 25) - 1));
+  const operation = action === "editselect" ? "edit" : "cancel";
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`harmony-manager:${calendarType}:${action}`)
-    .setPlaceholder("Choose an upcoming event")
-    .addOptions(events.slice(0, 25).map((event) => ({
+    .setPlaceholder(page === null ? "Choose an upcoming event" : `Choose an event to ${operation === "edit" ? "edit" : "delete"}`)
+    .addOptions(events.slice(pageIndex * 25, (pageIndex + 1) * 25).map((event) => ({
       label: `${CALENDAR_CATEGORY_ICONS[event.category] || CALENDAR_CATEGORY_ICONS.other} ${event.title}`.slice(0, 100),
       value: String(event.id),
       description: `${event.event_date || "date pending"}${event.all_day ? " · all day" : ""}`.slice(0, 100),
     })));
-  return [new ActionRowBuilder().addComponents(menu)];
+  const rows = [new ActionRowBuilder().addComponents(menu)];
+  if (page !== null && events.length > 25) rows.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`harmony-manager:${calendarType}:${operation}page:${Math.max(0, pageIndex - 1)}`).setLabel("Previous").setStyle(ButtonStyle.Secondary).setDisabled(pageIndex === 0),
+    new ButtonBuilder().setCustomId(`harmony-manager:${calendarType}:${operation}page:${pageIndex + 1}`).setLabel("Next").setStyle(ButtonStyle.Secondary).setDisabled((pageIndex + 1) * 25 >= events.length)
+  ));
+  return rows;
 }
 
 function managerModal(customId, title, fields) {
@@ -1313,46 +1319,6 @@ function upcomingCalendarEvents(guildId, calendarType, now = new Date()) {
 }
 
 
-async function installOwnerEventWorkspace(guild, channel) {
-  if (!channel?.isTextBased()) throw new Error("Choose a text channel for the Owner Event Workspace.");
-  if (channel.guild?.id !== guild.id) throw new Error("The Owner Event Workspace can only be installed in the Harmony server.");
-  const ownerCalendar = require("./ownerCalendarService");
-  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
-  if (!target || target.guildId === guild.id) throw new Error("This server is not configured as Harmony's cross-server event control server. The Owner Event Workspace was not installed.");
-  const permissions = channel.permissionsFor(guild.members.me);
-  if (!permissions?.has(PermissionFlagsBits.ViewChannel) || !permissions?.has(PermissionFlagsBits.SendMessages) || !permissions?.has(PermissionFlagsBits.EmbedLinks)) {
-    throw new Error("Harmony needs View Channel, Send Messages, and Embed Links in the Owner Event Workspace channel.");
-  }
-  const payload = ownerCalendar.workspaceHome(guild.id, target.guildId);
-  const existing = store.getOwnerWorkspace(guild.id);
-  let message = existing?.owner_workspace_channel_id === channel.id && existing?.owner_workspace_message_id
-    ? await channel.messages.fetch(existing.owner_workspace_message_id).catch(() => null)
-    : null;
-  if (message) await message.edit(payload);
-  else message = await channel.send(payload);
-  store.setOwnerWorkspace(guild.id, channel.id, message.id);
-  if (existing?.owner_workspace_channel_id && existing.owner_workspace_channel_id !== channel.id && existing.owner_workspace_message_id) {
-    const oldChannel = guild.channels.cache.get(existing.owner_workspace_channel_id) || await guild.channels.fetch(existing.owner_workspace_channel_id).catch(() => null);
-    const oldMessage = oldChannel?.isTextBased() ? await oldChannel.messages.fetch(existing.owner_workspace_message_id).catch(() => null) : null;
-    if (oldMessage) await oldMessage.delete().catch(() => {});
-  }
-  return { channelId: channel.id, messageId: message.id };
-}
-
-async function refreshConfiguredOwnerEventWorkspace(guild) {
-  const existing = store.getOwnerWorkspace(guild.id);
-  if (!existing?.owner_workspace_channel_id || !existing?.owner_workspace_message_id) return null;
-  const channel = guild.channels.cache.get(existing.owner_workspace_channel_id) || await guild.channels.fetch(existing.owner_workspace_channel_id).catch(() => null);
-  if (!channel?.isTextBased()) return null;
-  const message = await channel.messages.fetch(existing.owner_workspace_message_id).catch(() => null);
-  if (!message) return null;
-  const ownerCalendar = require("./ownerCalendarService");
-  const target = ownerCalendar.destinations(guild.id).find(item => item.key === "stay");
-  if (!target || target.guildId === guild.id) return null;
-  await message.edit(ownerCalendar.workspaceHome(guild.id, target.guildId));
-  return { channelId: channel.id, messageId: message.id };
-}
-
 async function installScheduleManagers(guild) {
   store.ensureDefaultCalendarEventTitles(guild.id, "community");
   const settings = store.getCalendarChannels(guild.id);
@@ -1382,7 +1348,7 @@ async function installScheduleManagers(guild) {
 
 function managerPanelPayload(calendarType, guildId) {
   // The established Schedule Manager is a distinct admin panel from the
-  // member-facing published calendar and the newer owner event workspace.
+  // member-facing published calendar. Keep its persisted message references.
   // Keep this stable because startup refresh edits the stored manager message.
   // Explicitly clear embeds left by the pre-recovery Owner Calendar payload;
   // Discord message edits preserve fields that are omitted from the PATCH.
@@ -1921,20 +1887,33 @@ function candidateReviewComponents(candidate, matches) {
     new ButtonBuilder().setCustomId(`harmony-manager:candidate:add:${candidate.id}`).setLabel("Add to Calendar").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`harmony-manager:candidate:dismiss:${candidate.id}`).setLabel("Dismiss").setStyle(ButtonStyle.Secondary),
   ));
-  const sourceUrl = calendarReview.sourceUrl(candidate);
-  if (sourceUrl || calendarReview.translationUseful(candidate)) {
-    const row = new ActionRowBuilder();
-    if (calendarReview.translationUseful(candidate)) row.addComponents(new ButtonBuilder()
-      .setCustomId(`harmony-manager:candidate:translate:${candidate.id}`).setLabel("Translate to English").setStyle(ButtonStyle.Secondary));
-    if (sourceUrl) row.addComponents(new ButtonBuilder().setLabel("Original Source").setStyle(ButtonStyle.Link).setURL(sourceUrl));
-    components.push(row);
+  if (isDiscoveryCandidate(candidate) && /^https:\/\/[^\s]+$/i.test(candidate.source_url || "")) {
+    components.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setLabel("View Source").setStyle(ButtonStyle.Link).setURL(candidate.source_url),
+    ));
   }
   return components;
 }
 
 function candidateReviewPayload(candidate, matches) {
-  const view = calendarReview.view(candidate);
-  return { content: view.content + (matches.length ? "\nAn existing calendar match is available. Use Link Existing to avoid a duplicate." : ""), components: candidateReviewComponents(candidate, matches), flags: isDiscoveryCandidate(candidate) ? undefined : 64, allowedMentions: { parse: [] } };
+  const allDay = isExplicitDiscoveryAllDay(candidate);
+  const details = [
+    `**Potential Stray Kids event #${candidate.id}**`,
+    `Source: ${isDiscoveryCandidate(candidate) ? (candidate.source_provider || "Calendar discovery") + " (use View Source button)" : (candidate.source_url || "Not provided")}`,
+    ...(isDiscoveryCandidate(candidate) ? [`Sources: ${discoverySourceSummary(candidate)}`, ...discoverySourceEvidence(candidate)] : []),
+    `Submitted by: ${candidate.submitter_id ? `<@${candidate.submitter_id}>` : "Unknown"}`,
+    `Harmony extracted title: ${candidate.title || "Not available"}`,
+    `Harmony extracted start date: ${candidate.proposed_event_date || "Not provided"}`,
+    `Harmony extracted end date: ${candidate.proposed_event_end_date || "Not provided"}`,
+    `Harmony extracted timezone: ${candidate.proposed_event_timezone || "Not provided"}`,
+    ...(allDay ? ["All-day: Yes"] : [`Event time: ${candidate.proposed_event_at ? candidateLocalTime(candidate) : "Not provided"}`]),
+    `Source/provider: ${candidate.source_provider || "Not identified"}${!isDiscoveryCandidate(candidate) && candidate.source_metadata ? ` (${candidate.source_metadata})` : ""}`,
+    `Still missing: ${[!candidate.title && "event title", !candidate.proposed_event_date && "event date", !candidate.proposed_event_at && !allDay && "event time"].filter(Boolean).join(", ") || "nothing obvious"}`,
+    `Note: ${candidate.submitted_note || "None"}`,
+    matches.length ? `Likely calendar matches: ${matches.map((item) => `#${item.id} ${item.title}`).join(", ")}` : "Likely calendar matches: none",
+    "Choose an action; no calendar event has been created yet.",
+  ].join("\n");
+  return { content: details, components: candidateReviewComponents(candidate, matches), flags: isDiscoveryCandidate(candidate) ? undefined : 64, allowedMentions: { parse: [] } };
 }
 
 function candidateNoticePayload(candidate) {
@@ -2976,7 +2955,10 @@ async function handleManagerInteraction(interaction) {
     return;
   }
   const parts = interaction.customId.split(":");
-  if (parts[1] === "owner") return require("./ownerCalendarService").handle(interaction);
+  if (parts[1] === "owner") {
+    await interaction.reply({ content: "Use the existing Stray Kids Schedule Manager to manage calendar events.", flags: 64 });
+    return;
+  }
   if (parts[1] === "inbox" && interaction.isButton()) {
     await interaction.update(parts[2] === "close"
       ? { content: "Discovered Events closed.", components: [], allowedMentions: { parse: [] } }
@@ -2996,21 +2978,6 @@ async function handleManagerInteraction(interaction) {
       return;
     }
     const matches = store.findCandidateCalendarMatches(interaction.guildId, candidate);
-    if (action === "translate" && interaction.isButton()) {
-      await interaction.deferUpdate();
-      await interaction.editReply(inboxPayload({ ...candidateReviewPayload(candidate, matches), content: candidateReviewPayload(candidate, matches).content + "\nTranslating to English…" }));
-      const result = await calendarReview.requestTranslation(candidate);
-      const latest = store.getCalendarCandidate(interaction.guildId, candidateId);
-      if (!latest || latest.status !== "open") {
-        await interaction.editReply(inboxPayload(candidateFinalPayload(candidate, "Already handled")));
-        return;
-      }
-      const changed = latest.title !== candidate.title || latest.submitted_note !== candidate.submitted_note || latest.source_url !== candidate.source_url;
-      const payload = candidateReviewPayload(latest, store.findCandidateCalendarMatches(interaction.guildId, latest));
-      payload.content += "\n" + (changed ? "Candidate changed during translation. Review its current details." : result.message);
-      await interaction.editReply(inboxPayload(payload));
-      return;
-    }
     if (action === "review" && interaction.isButton()) {
       if (isDiscoveryCandidate(candidate)) {
         const payload = inboxPayload(candidateReviewPayload(candidate, matches));
@@ -3138,12 +3105,7 @@ async function handleManagerInteraction(interaction) {
         const settings = store.getCalendarChannels(interaction.guildId) || {};
         const eventAt = eventTime ? localToUtc(eventDate, eventTime, eventTimezone) : null;
         if (eventTime && !eventAt) throw new Error("That event date or time is invalid.");
-        let candidateCategory = "other";
-        try {
-          const metadata = JSON.parse(candidate.source_metadata || "{}");
-          if (candidate.source_type === "radar_handoff" && CALENDAR_CATEGORIES.includes(metadata.calendarCategory)) candidateCategory = metadata.calendarCategory;
-        } catch { /* Older candidates use the existing Other default. */ }
-        const eventId = store.createCalendarEvent({ guildId: interaction.guildId, calendarChannelId: settings.stray_kids_channel_id || null, title, link: candidate.source_url || "", timezone: eventTimezone, eventAt: eventAt?.toISOString() || null, eventDate, eventTimezone, calendarType: "stray_kids", category: candidateCategory, allDay: !eventTime, description, createdBy: interaction.user.id });
+        const eventId = store.createCalendarEvent({ guildId: interaction.guildId, calendarChannelId: settings.stray_kids_channel_id || null, title, link: candidate.source_url || "", timezone: eventTimezone, eventAt: eventAt?.toISOString() || null, eventDate, eventTimezone, calendarType: "stray_kids", category: "other", allDay: !eventTime, description, createdBy: interaction.user.id });
         store.decideCalendarCandidate(interaction.guildId, candidateId, "added", interaction.user.id, "Added to Stray Kids calendar", eventId);
         await disableCandidateNotice(interaction.client, interaction.guildId, candidateId);
         await refreshPublishedCalendar(interaction.client, interaction.guildId, "stray_kids", eventDate).catch(() => {});
@@ -3872,6 +3834,19 @@ async function handleManagerInteraction(interaction) {
     }
     return;
   }
+  if (calendarType === "stray_kids" && ["edit", "cancel", "editpage", "cancelpage"].includes(action) && interaction.isButton()) {
+    const operation = action.startsWith("edit") ? "edit" : "cancel";
+    if (action.endsWith("page")) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: 64 });
+    // Historical and distant-future entries remain editable/removable in their
+    // published months. Community moderation keeps its existing picker scope.
+    const events = store.listCalendarEvents(interaction.guildId, calendarType, "0001-01-01", "9999-12-31")
+      .filter(event => communityAuth.canManageEvent(interaction, event));
+    await interaction.editReply(events.length
+      ? { content: `Choose an event to ${operation === "edit" ? "edit" : "delete"} (including past events).`, components: managerEventSelect(calendarType, operation + "select", events, Math.max(0, Number(eventId) || 0)) }
+      : { content: "There are no active events in this calendar.", components: [] });
+    return;
+  }
   if ((action === "edit" || action === "cancel") && interaction.isButton()) {
     const events = upcomingCalendarEvents(interaction.guildId, calendarType).filter(e => communityAuth.canManageEvent(interaction, e));
     if (!events.length) { await interaction.reply({ content: "There are no upcoming events in this calendar.", flags: 64 }); return; }
@@ -4210,7 +4185,7 @@ async function handleManagerInteraction(interaction) {
     if (!event || event.calendar_type !== calendarType) { await interaction.update({ content: "That event is no longer available.", components: [] }); return; }
     if (event.recurrence_series_id) await interaction.update({ content: `Cancel **${event.title}** — choose the scope:`, components: recurrenceCancelButtons(selected) });
     else await interaction.update({ content: `Cancel **${event.title}**?`, components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`harmony-manager:${calendarType}:cancelconfirm:${selected}`).setLabel("Confirm cancellation").setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`harmony-manager:${calendarType}:cancelconfirm:${selected}`).setLabel(calendarType === "stray_kids" ? "Delete Event" : "Confirm cancellation").setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(`harmony-manager:${calendarType}:cancelno`).setLabel("Keep event").setStyle(ButtonStyle.Secondary)
     )] });
     return;
@@ -4223,7 +4198,12 @@ async function handleManagerInteraction(interaction) {
     return;
   }
   if (action === "cancelconfirm" && interaction.isButton()) {
+    if (calendarType === "stray_kids") await interaction.deferUpdate();
     const event = store.getEvent(interaction.guildId, Number(eventId));
+    if (calendarType === "stray_kids" && event && event.calendar_type !== calendarType) {
+      await interaction.editReply({ content: "That event does not belong to this calendar.", components: [] });
+      return;
+    }
     const oneOff = await cancelHarmonyOneOffEvent({ guildId: interaction.guildId, eventId: Number(eventId), cancelledBy: interaction.user.id, client: interaction.client, guild: interaction.guild });
     let removed = oneOff.changed;
     if (!oneOff.handled) {
@@ -4231,7 +4211,9 @@ async function handleManagerInteraction(interaction) {
       if (removed && event?.discord_event_id) await cancelLinkedNativeEvents(interaction, [event]);
       if (removed && event) await refreshPublishedCalendar(interaction.client, interaction.guildId, calendarType, event.event_date).catch(() => {});
     }
-    await interaction.update({ content: removed ? `Cancelled calendar event #${eventId}.` : "That event is no longer active.", components: [] });
+    const body = { content: removed ? `Cancelled calendar event #${eventId}.` : "That event is no longer active.", components: [] };
+    if (calendarType === "stray_kids") await interaction.editReply(body);
+    else await interaction.update(body);
     return;
   }
   if (action === "cancelno" && interaction.isButton()) {
@@ -4501,8 +4483,6 @@ module.exports = {
   publishMonthlyCalendar,
   refreshPublishedCalendar,
   installScheduleManagers,
-  installOwnerEventWorkspace,
-  refreshConfiguredOwnerEventWorkspace,
   refreshConfiguredScheduleManagers,
   managerPanelPayload,
   managerPanelContent,

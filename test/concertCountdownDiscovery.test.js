@@ -7,7 +7,7 @@ const { getDb } = require("../src/db/sqlite");
 const now = new Date("2026-11-24T12:00Z");
 const chicago = tour.bundled.locations.find(l => l.key === "chicago");
 const announcement = { id: "123", title: "Stray Kids RUN IT concert additional Chicago date", summary: "Soldier Field concert 2027-06-20", url: "https://straykids.jype.com/notice/123" };
-test("real Radar source readers perform bounded HTTP checks and return provenance without database or public writes", async () => {
+test("independent Countdown source readers perform bounded HTTP checks and return provenance without database or public writes", async () => {
   const requests = [];
   const result = await discovery.search("real-readers", { now, locations: [chicago], fetchImpl: async url => {
     requests.push(String(url));
@@ -22,7 +22,7 @@ test("real Radar source readers perform bounded HTTP checks and return provenanc
   assert.deepEqual(result.items[0].dates, ["2027-06-20"]);
   assert.ok(result.items.every(i => tour.officialSource(i.url)));
   assert.equal(getDb().prepare("SELECT COUNT(*) n FROM scheduled_events").get().n, 0);
-  assert.equal(getDb().prepare("SELECT COUNT(*) n FROM radar_discoveries").get().n, 0);
+  assert.equal(getDb().prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name = 'radar_discoveries'").get().n, 0);
 });
 test("discovery review manifests only import on approval, reuse existing records and preserve source provenance", async () => {
   const item = { ...announcement, ...discovery.suggestions(announcement, [chicago]) };

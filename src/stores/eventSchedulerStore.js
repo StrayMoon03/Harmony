@@ -373,7 +373,7 @@ function createOrGetCalendarCandidate({ guildId, title = null, proposedEventAt =
   // A discovery source URL can legitimately support multiple distinct dates
   // (for example one tour announcement linking to every tour stop). Source
   // identity and event-date/title matching, not URL equality, dedupe these.
-  const isDiscovery = sourceType === 'automatic_discovery' || sourceType === 'owner_entry';
+  const isDiscovery = sourceType === 'automatic_discovery';
   const normalizedUrl = isDiscovery ? null : normalizeCandidateUrl(sourceUrl);
   const hasDiscoveryIdentity = isDiscovery && sourceProvider && discoveryKey;
   if (!normalizedUrl && !discordEventId && !hasDiscoveryIdentity) throw new Error('A complete http(s) source link is required.');
@@ -390,12 +390,6 @@ function createOrGetCalendarCandidate({ guildId, title = null, proposedEventAt =
     const fillMissingTime = !updateSchedule && !existingExplicitAllDay && !existing.proposed_event_at && Boolean(proposedEventAt);
     const fillMissingTimezone = !updateSchedule && !existingExplicitAllDay && !existing.proposed_event_timezone && Boolean(proposedEventTimezone);
     let mergedMetadata = mergeDiscoveryMetadata(existing.source_metadata, sourceMetadata, updateSchedule);
-    // A Radar date-only submission may match an already-timed candidate. Keep
-    // the canonical time authoritative instead of marking that record all-day.
-    if (sourceProvider === 'skz-radar' && existing.proposed_event_at && !updateSchedule) {
-      const metadata = JSON.parse(mergedMetadata || '{}');
-      if (metadata.allDay === true) mergedMetadata = JSON.stringify({ ...metadata, allDay: false });
-    }
     db.prepare(`UPDATE calendar_candidates SET
       source_provenance = ?,
       title = CASE WHEN ? THEN ? ELSE COALESCE(title, ?) END,
@@ -709,21 +703,6 @@ function setManagerChannel(guildId, managerChannelId) {
 
 function getManagerChannel(guildId) {
   return getDb().prepare("SELECT manager_channel_id FROM calendar_settings WHERE guild_id = ?").get(guildId)?.manager_channel_id || null;
-}
-
-function setOwnerWorkspace(guildId, channelId, messageId) {
-  getDb().prepare(`
-    INSERT INTO calendar_settings (guild_id, owner_workspace_channel_id, owner_workspace_message_id, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(guild_id) DO UPDATE SET
-      owner_workspace_channel_id = excluded.owner_workspace_channel_id,
-      owner_workspace_message_id = excluded.owner_workspace_message_id,
-      updated_at = excluded.updated_at
-  `).run(guildId, channelId || null, messageId || null, new Date().toISOString());
-}
-
-function getOwnerWorkspace(guildId) {
-  return getDb().prepare("SELECT owner_workspace_channel_id, owner_workspace_message_id FROM calendar_settings WHERE guild_id = ?").get(guildId) || null;
 }
 
 function setReconciliationChannel(guildId, reconciliationChannelId) {
@@ -1111,54 +1090,7 @@ function markFailed(id, error) {
 }
 
 
-// Explicit owner approval uses the existing candidate row as a durable replay
-// receipt. No open queue is exposed: receipt + event + Radar linkage commit
-// together. Ordinary createCalendarEvent callers retain their own transaction.
-function publishOwnerEntry({ guildId, calendarType, destinationLabel, input, actorId, onSaved = () => {} }) {
-  const db = getDb();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = createOrGetCalendarCandidate({ ...input, guildId, sourceType: "owner_entry" });
-    const c = result.candidate;
-    if (!c) throw new Error("The calendar entry could not be recorded.");
-    let event;
-    if (["added", "linked"].includes(c.status)) {
-      event = getEvent(guildId, c.calendar_event_id);
-      if (!event || event.cancelled_at || event.calendar_type !== calendarType) throw new Error("The existing event is unavailable or belongs to another calendar. It was not recreated.");
-    } else {
-      if (c.status !== "open") throw new Error("This entry was already handled. Its decision was preserved.");
-      const settings = getCalendarChannels(guildId) || {};
-      let metadata = {}; try { metadata = JSON.parse(c.source_metadata || "{}"); } catch { /* Validated input supplied by owner service. */ }
-      // Conservative exact-event protection across separately opened drafts.
-      // Never reuse the aggressive discovery title matcher for owner entries.
-      const exact = db.prepare(`SELECT * FROM scheduled_events WHERE guild_id=? AND calendar_type=?
-        AND cancelled_at IS NULL AND title=? AND event_date=? AND event_at IS ? AND COALESCE(link,'')=? LIMIT 1`)
-        .get(guildId, calendarType, c.title, c.proposed_event_date, c.proposed_event_at, c.source_url || '');
-      if (exact) {
-        decideCalendarCandidate(guildId, c.id, "linked", actorId, "Exact existing calendar event retained", exact.id);
-        event = getEvent(guildId, exact.id);
-      } else {
-        const id = createCalendarEvent({ guildId, calendarType,
-          calendarChannelId: settings[calendarType === "stray_kids" ? "stray_kids_channel_id" : "community_channel_id"] || null,
-          title: c.title, link: c.source_url || "", eventDate: c.proposed_event_date,
-          eventAt: c.proposed_event_at, eventTimezone: c.proposed_event_timezone, timezone: c.proposed_event_timezone,
-          allDay: !c.proposed_event_at, category: metadata.calendarCategory || "other", description: c.submitted_note,
-          createdBy: actorId, withinTransaction: true });
-        decideCalendarCandidate(guildId, c.id, "added", actorId, "Explicit owner calendar approval", id);
-        event = getEvent(guildId, id);
-      }
-    }
-    const outcome = { kind: "event", guildId, calendarType, destinationLabel, record: event, disposition: "owner_approved" };
-    onSaved(outcome);
-    db.exec("COMMIT");
-    return outcome;
-  } catch (error) { db.exec("ROLLBACK"); throw error; }
-}
-
 module.exports = {
-  setOwnerWorkspace,
-  getOwnerWorkspace,
-  publishOwnerEntry,
   createEvent,
   createCalendarEvent,
   getEvent,

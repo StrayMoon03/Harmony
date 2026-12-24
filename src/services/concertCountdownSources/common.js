@@ -58,7 +58,7 @@ async function requestText(value, { fetchImpl = globalThis.fetch, headers = {}, 
     if (budget) budget.remaining--;
     const response = await fetchImpl(url, {
       redirect: "manual", signal: AbortSignal.timeout(budget ? Math.max(1, Math.min(3000, budget.deadline - Date.now())) : 15000),
-      headers: { "user-agent": "Harmony-SKZ-Radar/1.0", accept: "text/html,application/xml,application/json", ...headers },
+      headers: { "user-agent": "Harmony-Concert-Countdown/1.0", accept: "text/html,application/xml,application/json", ...headers },
     });
     if (response.status >= 300 && response.status < 400 && response.status !== 304) {
       url = new URL(response.headers.get("location"), url).href;

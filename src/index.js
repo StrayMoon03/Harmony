@@ -28,11 +28,8 @@ const birthdaysCommand = require("./commands/birthdays");
 const memberCountsCommand = require("./commands/memberCounts");
 const eventScheduleCommand = require("./commands/eventSchedule");
 const calendarCandidateCommand = require("./commands/calendarCandidate");
-const radarCommand = require("./commands/radar");
 const countdownCommand = require("./commands/concertCountdown");
 const countdownService = require("./services/concertCountdownService");
-const { startRadar } = require("./services/radarService");
-const { handleRadarInteraction } = require("./services/radarDiscord");
 const shareStore = require("./stores/shareStore");
 const {
   handleDeletedShare,
@@ -81,13 +78,10 @@ const {
   isEventSchedulerInteraction,
   startEventScheduler,
   refreshConfiguredScheduleManagers,
-  refreshConfiguredOwnerEventWorkspace,
   registerScheduledEventListeners,
   offerEventReminder,
 } = require("./services/eventSchedulerService");
 const { startCalendarDiscovery } = require("./services/calendarDiscoveryService");
-const { startTrackerBridgeReceiver } = require("./services/trackerBridgeReceiver");
-const { startTrackerBridgePreflight } = require("./services/trackerBridgePreflight");
 
 const commands = [
   forgetShareCommand,
@@ -110,7 +104,6 @@ const commands = [
   memberCountsCommand,
   eventScheduleCommand,
   calendarCandidateCommand,
-  radarCommand,
   countdownCommand,
 ];
 const commandsByName = new Map(
@@ -157,9 +150,6 @@ async function registerGuildCommands(guild) {
 
 client.once("clientReady", async () => {
   console.log(`💜 Harmony is online as ${client.user.username}!`);
-  startTrackerBridgePreflight(client);
-  startTrackerBridgeReceiver();
-  require("./services/visualTrackerService").startPreflight(client);
 
   // Remove stale global copies left by earlier deployments. Harmony now
   // publishes one clean command set directly inside each server.
@@ -211,14 +201,6 @@ client.once("clientReady", async () => {
     }
   }
 
-  for (const guild of client.guilds.cache.values()) {
-    try {
-      await refreshConfiguredOwnerEventWorkspace(guild);
-    } catch (error) {
-      console.error("Owner Event Workspace startup refresh failed", { guildId: guild.id, error: error.message });
-    }
-  }
-
   await assignAllApprovedWelcomePasses(client);
   startCollectionScheduler(client);
   startMessageLogCleanup(client);
@@ -229,7 +211,6 @@ client.once("clientReady", async () => {
   countdownService.start(client);
   require("./services/concertCountdownSharing").start();
   startCalendarDiscovery(client);
-  startRadar(client);
 });
 
 client.on("guildCreate", async (guild) => {
@@ -449,15 +430,6 @@ client.on("messageDelete", async (message) => {
 });
 
 client.on("interactionCreate", async (interaction) => {
-  if (interaction.customId?.startsWith("harmony-radar:")) {
-    try { await handleRadarInteraction(interaction); }
-    catch {
-      const payload = { content: "Radar could not finish this action. The saved discovery remains available.", flags: 64 };
-      if (interaction.deferred || interaction.replied) await interaction.followUp(payload).catch(() => {});
-      else await interaction.reply(payload).catch(() => {});
-    }
-    return;
-  }
   try {
     if (await require("./services/concertCountdownManager").handle(interaction)) return;
     if (await adminRoomCommand.handleAdminRoomInteraction(interaction)) return;
