@@ -517,8 +517,10 @@ async function fetchExactOpenGraphFallback(requestedPostUrl, options = {}) {
   const hasCookies = Boolean(process.env.THREADS_COOKIES);
   const cookieModes = hasCookies ? [false, true] : [false];
   let imageOnly = null;
+  let rateLimitRetried = false;
 
   for (const withCookies of cookieModes) {
+    let allRateLimited = true;
     for (const candidate of urls) {
       for (const userAgent of userAgents) {
         const attempt = {
@@ -576,10 +578,24 @@ async function fetchExactOpenGraphFallback(requestedPostUrl, options = {}) {
           console.log("Threads exact-post crawler attempt:", attempt);
           if (fallback?.video) return fallback;
           if (fallback && !imageOnly) imageOnly = fallback;
-        } catch {
-          console.log("Threads exact-post crawler attempt:", { ...attempt, failed: true });
+        } catch (error) {
+          // Only the error code or name: messages can echo request headers.
+          console.log("Threads exact-post crawler attempt:", {
+            ...attempt,
+            failed: true,
+            errorCode: error?.cause?.code || error?.name || null,
+          });
+        } finally {
+          if (attempt.status !== 429) allRateLimited = false;
         }
       }
+    }
+    // Threads rate limits can be brief. If every anonymous request got 429,
+    // wait and try that pass once more before falling back to the session.
+    if (!withCookies && allRateLimited && !rateLimitRetried) {
+      rateLimitRetried = true;
+      await require("node:timers/promises").setTimeout(options.rateLimitDelayMs ?? 5000);
+      cookieModes.splice(1, 0, false);
     }
     // An anonymous thumbnail is enough to stop; the session pass is only
     // for pages anonymous crawlers could not open at all.
@@ -1548,6 +1564,7 @@ async function downloadThreadsMedia(url, options = {}) {
 
 module.exports = {
   downloadThreadsMedia,
+  fetchExactOpenGraphFallback,
   collectCandidateUrls,
   collectPostScopedJsonMedia,
   collectExactOpenGraphFallback,
