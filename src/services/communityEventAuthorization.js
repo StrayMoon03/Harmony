@@ -48,7 +48,7 @@ async function authorizeManager(i) {
   }
   if (isScheduleAdmin(i)) return;
   if (!isCommunityModerator(i) || p[1] !== 'community') throw new Error('Only server admins can use these controls.');
-  if (CREATE.has(action) || ['edit','cancel','findnative','cancelno','view','viewmodal'].includes(action)) return;
+  if (CREATE.has(action) || ['edit','cancel','editpage','cancelpage','findnative','cancelno','view','viewmodal'].includes(action)) return;
   if (action === 'publish') { assertOwnedMonth(i, p[3]); return; }
   if (action === 'findnativeselect') { await assertNative(i, i.values?.[0]); return; }
   if (NATIVE.has(action)) {

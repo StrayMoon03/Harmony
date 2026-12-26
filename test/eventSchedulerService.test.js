@@ -1393,7 +1393,7 @@ test("past linked Discord occurrences are excluded from the normal Edit selector
   });
   const edit = fakeInteraction({ customId: "harmony-manager:community:edit", kind: "button", guildId });
   await handleEventSchedulerInteraction(edit);
-  assert.match(edit.responses[0].payload.content, /There are no upcoming events/);
+  assert.match(edit.responses[0].payload.content, /no active events in this calendar from this month onward/);
 });
 
 test("Youtiful edit announcements enter the canonical timing flow and deliver Announce Now to Cinema", async () => {
