@@ -69,8 +69,11 @@ test('original dashboard retains adding, viewing, editing, cancellation and DM L
   assert.ok(body.components.every(row => row.components.length <= 5));
 });
 
-for (const action of ['edit', 'cancel']) test(`${action} reaches every active past/future SKZ entry through bounded existing menus`, async () => {
-  const f = fixture(); const rows = Array.from({ length: 27 }, (_, n) => event(f, 'Past event ' + n));
+for (const action of ['edit', 'cancel']) test(`${action} reaches every active SKZ entry from this month onward through bounded existing menus`, async () => {
+  const f = fixture();
+  // Entries from earlier months stay stored but are hidden from the Edit/Cancel pickers.
+  const earlierMonth = Array.from({ length: 3 }, (_, n) => event(f, 'Earlier month event ' + n));
+  const rows = Array.from({ length: 27 }, (_, n) => event(f, 'Later event ' + n, { eventDate: '2098-06-15' }));
   rows.push(event(f, 'Distant future', { eventDate: '2099-01-01' }));
   const other = event(f, 'Community untouched', { calendarType: 'community' });
   const cancelled = event(f, 'Already cancelled'); store.cancelOneOffEvent(f.guild.id, cancelled.id, 'owner');
@@ -81,6 +84,7 @@ for (const action of ['edit', 'cancel']) test(`${action} reaches every active pa
   const all = [...menu.options, ...components(second).find(c => c.type === 3).options].map(o => o.value);
   assert.deepEqual(all, rows.map(e => String(e.id)));
   assert.ok(!all.includes(String(other.id))); assert.ok(!all.includes(String(cancelled.id)));
+  for (const e of earlierMonth) assert.ok(!all.includes(String(e.id)));
   assert.equal(components(second).find(c => c.label === 'Next').disabled, true);
 });
 

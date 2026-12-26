@@ -1309,6 +1309,12 @@ function isUpcomingCalendarEvent(event, now = new Date()) {
   return Boolean(eventDate && today && eventDate >= today);
 }
 
+// First day of the current month in the calendars' default Eastern Time zone.
+function currentMonthStartDate(now = new Date()) {
+  const today = calendarDateInTimezone(now, DEFAULT_YOUTIFUL_TIMEZONE) || now.toISOString().slice(0, 10);
+  return `${today.slice(0, 7)}-01`;
+}
+
 function upcomingCalendarEvents(guildId, calendarType, now = new Date()) {
   const start = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
   const end = new Date(now.getTime() + 366 * 24 * 60 * 60 * 1000).toISOString();
@@ -3834,23 +3840,26 @@ async function handleManagerInteraction(interaction) {
     }
     return;
   }
-  if (calendarType === "stray_kids" && ["edit", "cancel", "editpage", "cancelpage"].includes(action) && interaction.isButton()) {
+  if (["edit", "cancel", "editpage", "cancelpage"].includes(action) && interaction.isButton()) {
     const operation = action.startsWith("edit") ? "edit" : "cancel";
-    if (action.endsWith("page")) await interaction.deferUpdate();
-    else await interaction.deferReply({ flags: 64 });
-    // Historical and distant-future entries remain editable/removable in their
-    // published months. Community moderation keeps its existing picker scope.
-    const events = store.listCalendarEvents(interaction.guildId, calendarType, "0001-01-01", "9999-12-31")
+    const paging = action.endsWith("page");
+    // Stray Kids keeps its deferred ephemeral reply; Community keeps its direct reply.
+    if (paging) await interaction.deferUpdate();
+    else if (calendarType === "stray_kids") await interaction.deferReply({ flags: 64 });
+    // Edit and Cancel list active events from the 1st of the current month
+    // (Eastern Time, the calendar default) onward, including earlier days of
+    // this month. Earlier months stay stored and published; they are only
+    // hidden from these pickers.
+    const events = store.listCalendarEvents(interaction.guildId, calendarType, currentMonthStartDate(), "9999-12-31")
       .filter(event => communityAuth.canManageEvent(interaction, event));
-    await interaction.editReply(events.length
-      ? { content: `Choose an event to ${operation === "edit" ? "edit" : "delete"} (including past events).`, components: managerEventSelect(calendarType, operation + "select", events, Math.max(0, Number(eventId) || 0)) }
-      : { content: "There are no active events in this calendar.", components: [] });
-    return;
-  }
-  if ((action === "edit" || action === "cancel") && interaction.isButton()) {
-    const events = upcomingCalendarEvents(interaction.guildId, calendarType).filter(e => communityAuth.canManageEvent(interaction, e));
-    if (!events.length) { await interaction.reply({ content: "There are no upcoming events in this calendar.", flags: 64 }); return; }
-    await interaction.reply({ content: action === "edit" ? "Choose an event to edit." : "Choose an event to cancel.", components: managerEventSelect(calendarType, action === "edit" ? "editselect" : "cancelselect", events), flags: 64 });
+    const pages = Math.max(1, Math.ceil(events.length / 25));
+    const pageIndex = paging ? Math.min(Math.max(0, Number(eventId) || 0), pages - 1) : 0;
+    const verb = operation === "edit" ? "edit" : calendarType === "stray_kids" ? "delete" : "cancel";
+    const payload = events.length
+      ? { content: `Choose an event to ${verb} (this month and later)${pages > 1 ? ` - Page ${pageIndex + 1} of ${pages}` : ""}.`, components: managerEventSelect(calendarType, operation + "select", events, pageIndex) }
+      : { content: "There are no active events in this calendar from this month onward.", components: [] };
+    if (paging || calendarType === "stray_kids") await interaction.editReply(payload);
+    else await interaction.reply({ ...payload, flags: 64 });
     return;
   }
   if (action === "editselect" && interaction.isStringSelectMenu()) {
