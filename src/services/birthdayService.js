@@ -1,9 +1,9 @@
 const { EmbedBuilder } = require("discord.js");
 const store = require("../stores/birthdayStore");
 const {
-  normalizeBiases,
   presetFor,
   spotlightFor,
+  memberBirthdayMessage,
 } = require("./birthdayPresets");
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -97,28 +97,36 @@ function savedBirthdayName(profile) {
 }
 
 function buildBirthdayEmbed(profile, year, preview = false, memberName) {
-  // A non-member profile is an event/person record, not a Discord member's
-  // bias selection. Keep its generated copy neutral even if an old row has a
-  // member-specific bias value.
-  const biasValues = profile.user_id
-    ? normalizeBiases(profile.biases_json || profile.bias)
-    : ["Still deciding"];
-  const bias = biasValues.length ? biasValues.join(" + ") : "Still deciding";
-  const message = profile.custom_message || presetFor({ ...profile, bias }, year);
   const name = savedBirthdayName(profile) || memberName || "Birthday STAY";
   const person = profile.user_id ? `<@${profile.user_id}>` : name;
-  const description = !profile.user_id && profile.custom_message?.trim()
-    ? profile.custom_message.trim()
-    : [
+  let description;
+  if (profile.user_id) {
+    const automatic = memberBirthdayMessage(profile);
+    description = [
+      preview ? `Preview for ${person}` : `Today belongs to ${person}!`,
+      "",
+      `Happy birthday, ${name}! 🎂`,
+      "",
+      profile.custom_message?.trim() || automatic.wish,
+      "",
+      automatic.invitation,
+      "",
+      "With birthday love from Harmony ❤️🖤",
+    ].join("\n");
+  } else {
+    // Non-member birthday records use neutral copy independently of bias.
+    const bias = "Still deciding";
+    description = profile.custom_message?.trim() || [
       preview ? `Preview for ${person}` : `Today belongs to ${person}!`,
       "",
       `**A fan-made birthday note inspired by ${bias}:**`,
-      message,
+      presetFor({ ...profile, bias, biases_json: null }, year),
       "",
-      spotlightFor(biasValues),
+      spotlightFor([bias]),
       "",
       "💜 𝑯𝒂𝒓𝒎𝒐𝒏𝒚",
     ].join("\n");
+  }
   const embed = new EmbedBuilder()
     .setColor(0xc084fc)
     .setTitle(`🎂 Happy Birthday, ${name}!`)

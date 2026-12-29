@@ -12,6 +12,29 @@ const BIASES = [
 ];
 const { normalizeBiases } = require("./memberBiases");
 
+const MEMBER_MESSAGES = {
+  "Bang Chan": "Wishing you a day full of love, laughter, and a cake worth staying up for! In true Bang Chan fashion, take care of yourself today and let your STAY family take care of the birthday love. You deserve to feel celebrated!",
+  "Lee Know": "Wishing you good food, excellent company, and just the right amount of Lee Know chaos! Today, you're in charge of the snacks and the plans. Anyone trying to steal your cake gets the look. Have a wonderful birthday!",
+  Changbin: "Wishing you a birthday with Changbin-sized energy, loud laughter, and an even bigger slice of cake! Bring the confidence, bring the cute poses, and let everyone make a fuss over you today. You deserve every bit of it!",
+  Hyunjin: "Wishing you a beautiful birthday full of love, laughter, and a little Hyunjin-level drama! If anyone hands you a tiny slice of cake, give them the full Hyunjin side-eye. Today is your day to be spoiled!",
+  Han: "Wishing you a birthday full of great music, happy surprises, and Han-level laughter! May your snacks be plentiful and your biggest decision be which slice of cake to eat first. Enjoy every wonderfully chaotic minute!",
+  Felix: "Wishing you a birthday as warm as a Felix smile and as sweet as a fresh batch of brownies! May your day be filled with love, happy surprises, and plenty of treats. A birthday brownie alongside the cake sounds perfectly reasonable!",
+  Seungmin: "Wishing you a birthday full of beautiful music, good company, and Seungmin-level wit! May the cake be delicious and your comebacks arrive right on time. Enjoy your day, and keep everyone just a little on their toes!",
+  "I.N": "Wishing you a birthday full of big smiles, good food, and I.N-level style! Put on something that makes you feel fabulous, enjoy the attention, and claim the best slice of cake. It's your day to shine!",
+  OT8: "Wishing you a wonderful birthday filled with love, laughter, and a little Stray Kids chaos! May your playlist be perfect, your cake slice be generous, and your day be full of reasons to smile. Your STAY family is happy to celebrate you!",
+};
+
+function memberBirthdayMessage(profile) {
+  const biases = normalizeBiases(profile.biases_json || profile.bias);
+  const bias = biases.length === 1 && MEMBER_MESSAGES[biases[0]] ? biases[0] : "OT8";
+  return {
+    wish: MEMBER_MESSAGES[bias],
+    invitation: bias === "OT8"
+      ? "Youtiful STAY, help make their day! Share your favorite Stray Kids pictures, clips, or moments below. Any of the eight are welcome! ❤️🖤"
+      : `Youtiful STAY, help make their day! Share your favorite ${bias} pictures, clips, or moments below. Funny, sweet, or unforgettable, let's fill their birthday with smiles! ❤️🖤`,
+  };
+}
+
 const PRESETS = {
   "Bang Chan": [
     "You’ve worked hard, made it through another year, and deserve a day filled with comfort, laughter, and something delicious.",
@@ -98,4 +121,5 @@ module.exports = {
   normalizeBiases,
   presetFor,
   spotlightFor,
+  memberBirthdayMessage,
 };
